@@ -19,6 +19,7 @@
 
 #include <string>
 #include "error.h"
+#include "diag.h"
 
 
 namespace sknd
@@ -227,6 +228,9 @@ namespace sknd
     #define _ARGC_(_9,_8,_7,_6,_5,_4,_3,_2,_1,_C,...) _C
 #endif
 
+DIAG_PUSH()
+DIAG_IGNORE_CLANG("-Wdollar-in-identifier-extension")
+
 #define _RES_1(_1) $##_1
 #define _RES_2(_1,_2) $##_1##_2
 #define _RES_3(_1,_2,_3) $##_1##_2##_3
@@ -242,5 +246,7 @@ namespace sknd
 #define TRY_DECL(first,...) _CAT(_TRY_DECL_,_ARGC(__VA_ARGS__))(first,__VA_ARGS__)
 #define TRY_CALL(expr) { const auto result = (expr); if ( !result ) return result.error(); }
 #define TRY_MOVE(var,expr) { auto _RES(var) = (expr); if ( !_RES(var) ) return _RES(var).error(); var = std::move(*_RES(var)); }
+
+DIAG_POP()
 
 #endif

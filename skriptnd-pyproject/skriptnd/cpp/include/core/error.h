@@ -17,6 +17,7 @@
 #ifndef _SKND_ERROR_H_
 #define _SKND_ERROR_H_
 
+#include "diag.h"
 #include "position.h"
 #include <functional>
 #include <string>
@@ -62,26 +63,24 @@ namespace sknd
             return !message.empty();
         }
         
-        static std::string format_string( const char* fmt, ... )
+        template<typename... Args>
+        static std::string format_string( const char* format, Args... args )
         {
-            va_list args;
+            DIAG_PUSH()
+            DIAG_IGNORE_GCC_CLANG("-Wformat-security", "-Wformat-nonliteral")
             
-            va_start(args, fmt);
-            auto length = vsnprintf(nullptr, 0, fmt, args);
-            va_end(args);
-            
+            auto length = std::snprintf(nullptr, 0, format, args...);
             if ( length < 0 )
             {
                 throw std::runtime_error("string formatting error");
             }
             
             std::string str(length, '\0');
-            
-            va_start(args, fmt);
-            vsnprintf((char*)str.data(), length + 1, fmt, args);
-            va_end(args);
+            std::snprintf(str.data(), length + 1, format, args...);
             
             return str;
+            
+            DIAG_POP()
         }
     };
     
