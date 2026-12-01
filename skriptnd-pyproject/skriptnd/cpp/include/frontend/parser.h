@@ -1256,7 +1256,7 @@ namespace sknd
                 TRY_DECL(publish, lexer.accept_if(Keyword::Public))
                 if ( publish )
                 {
-                    lexer.expect(Operator::LeftBrace);
+                    TRY_CALL(lexer.expect(Operator::LeftBrace))
                 }
                 if ( lexer.is_token(Operator::LeftBrace) )
                 {
