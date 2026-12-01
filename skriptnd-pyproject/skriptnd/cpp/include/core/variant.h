@@ -73,57 +73,61 @@ namespace sknd
         using first_of_t = typename first_of<Ts...>::type;
     
     
+        struct alignas(size_t) variant_storage_t
+        {
+            std::byte data[sizeof(size_t)];
+        };
+    
+    
         template<typename T, typename = void>
         struct variant_type_traits
         {
-            static size_t construct( const T& value )
+            static void construct( variant_storage_t& storage, const T& value )
             {
-                return reinterpret_cast<size_t>(new T(value));
+                new(static_cast<void*>(storage.data)) T*(new T(value));
             }
             
-            static size_t construct( T&& value )
+            static void construct( variant_storage_t& storage, T&& value )
             {
-                return reinterpret_cast<size_t>(new T(std::forward<T>(value)));
+                new(static_cast<void*>(storage.data)) T*(new T(std::forward<T>(value)));
             }
             
-            static void destruct( size_t data )
+            static void destruct( variant_storage_t& storage )
             {
-                delete reinterpret_cast<T*>(data);
+                delete *std::launder(reinterpret_cast<T**>(storage.data));
             }
             
-            static T& get( size_t& data )
+            static T& get( variant_storage_t& storage )
             {
-                return *reinterpret_cast<T*>(data);
+                return **std::launder(reinterpret_cast<T**>(storage.data));
             }
             
-            static const T& get( const size_t& data )
+            static const T& get( const variant_storage_t& storage )
             {
-                return *reinterpret_cast<const T*>(data);
+                return **std::launder(reinterpret_cast<T* const*>(storage.data));
             }
         };
     
         template<typename T>
-        struct variant_type_traits<T,std::enable_if_t<sizeof(T) <= sizeof(size_t)>>
+        struct variant_type_traits<T,std::enable_if_t<sizeof(T) <= sizeof(size_t) && alignof(T) <= alignof(size_t) && std::is_trivially_copyable_v<T>>>
         {
-            static size_t construct( const T& value )
+            static void construct( variant_storage_t& storage, const T& value )
             {
-                size_t data = 0;
-                *reinterpret_cast<T*>(&data) = value;
-                return data;
+                new(static_cast<void*>(storage.data)) T(value);
             }
             
-            static void destruct( size_t )
+            static void destruct( variant_storage_t& )
             {
             }
             
-            static T& get( size_t& data )
+            static T& get( variant_storage_t& storage )
             {
-                return *reinterpret_cast<T*>(&data);
+                return *std::launder(reinterpret_cast<T*>(storage.data));
             }
             
-            static const T& get( const size_t& data )
+            static const T& get( const variant_storage_t& storage )
             {
-                return *reinterpret_cast<const T*>(&data);
+                return *std::launder(reinterpret_cast<const T*>(storage.data));
             }
         };
     
@@ -282,14 +286,14 @@ namespace sknd
         void construct( const T& value )
         {
             _index = index_of<T>();
-            _data = detail::variant_type_traits<T>::construct(value);
+            detail::variant_type_traits<T>::construct(_data, value);
         }
         
         template<typename T>
         void construct( T&& value )
         {
             _index = index_of<T>();
-            _data = detail::variant_type_traits<T>::construct(std::forward<T>(value));
+            detail::variant_type_traits<T>::construct(_data, std::forward<T>(value));
         }
         
         void destruct()
@@ -302,11 +306,12 @@ namespace sknd
         
         void copy( const Variant& other )
         {
-            using Func = size_t(const Variant&);
-            static Func* const Constructors[sizeof...(Ts)] = { []( const Variant& v ){ return detail::variant_type_traits<Ts>::construct(v.as<Ts>()); }... };
+            using Func = void(detail::variant_storage_t&,const Variant&);
+            static Func* const Constructors[sizeof...(Ts)] = { []( detail::variant_storage_t& storage, const Variant& v )
+                { detail::variant_type_traits<Ts>::construct(storage, v.as<Ts>()); }... };
             
             _index = other.index();
-            _data = Constructors[other.index()](other);
+            Constructors[_index](_data, other);
         }
         
         bool equals( const Variant& other ) const
@@ -320,7 +325,7 @@ namespace sknd
     private:
         
         size_t _index;
-        size_t _data;
+        detail::variant_storage_t _data;
     };
 
 
@@ -333,7 +338,7 @@ namespace sknd
     public:
         
         template<typename T>
-        static constexpr size_t contains()
+        static constexpr bool contains()
         {
             return (std::is_same_v<T,Ts> || ...);
         }
@@ -347,7 +352,6 @@ namespace sknd
     public:
         
         VariantData()
-        : _data(0)
         {
         }
         
@@ -395,21 +399,22 @@ namespace sknd
         template<typename T>
         void construct( const T& value )
         {
-            _data = detail::variant_type_traits<T>::construct(value);
+            detail::variant_type_traits<T>::construct(_data, value);
         }
         
         template<typename T>
         void construct( T&& value )
         {
-            _data = detail::variant_type_traits<T>::construct(std::forward<T>(value));
+            detail::variant_type_traits<T>::construct(_data, std::forward<T>(value));
         }
         
         void construct( const VariantData& other, const size_t index )
         {
-            using Func = size_t(const VariantData&);
-            static Func* const Constructors[sizeof...(Ts)] = { []( const VariantData& v ){ return detail::variant_type_traits<Ts>::construct(v.as<Ts>()); }... };
+            using Func = void(detail::variant_storage_t&,const VariantData&);
+            static Func* const Constructors[sizeof...(Ts)] = { []( detail::variant_storage_t& storage, const VariantData& v )
+                { detail::variant_type_traits<Ts>::construct(storage, v.as<Ts>()); }... };
             
-            _data = Constructors[index](other);
+            Constructors[index](_data, other);
         }
         
         void destruct( const size_t index )
@@ -445,7 +450,7 @@ namespace sknd
         
     private:
         
-        size_t _data;
+        detail::variant_storage_t _data;
     };
 
 }   // namespace sknd
