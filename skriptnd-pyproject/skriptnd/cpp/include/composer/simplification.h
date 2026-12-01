@@ -1839,6 +1839,7 @@ namespace sknd
                 default:
                 {
                     assert(false);
+                    return false;
                 }
             }
         }

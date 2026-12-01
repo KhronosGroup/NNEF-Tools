@@ -30,7 +30,7 @@ namespace sknd
         template<size_t Idx, typename T, typename T1, typename... Ts>
         struct index_of_t
         {
-            enum { value = std::is_same<T,T1>::value ? Idx : index_of_t<Idx+1,T,Ts...>::value };
+            enum { value = std::is_same<T,T1>::value ? Idx : (size_t)index_of_t<Idx+1,T,Ts...>::value };
         };
     
         template<size_t Idx, typename T, typename T1>
@@ -107,12 +107,12 @@ namespace sknd
         {
             static size_t construct( const T& value )
             {
-                size_t data;
+                size_t data = 0;
                 *reinterpret_cast<T*>(&data) = value;
                 return data;
             }
             
-            static void destruct( size_t data )
+            static void destruct( size_t )
             {
             }
             

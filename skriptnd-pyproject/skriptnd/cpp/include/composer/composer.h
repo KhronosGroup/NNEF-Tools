@@ -85,7 +85,7 @@ namespace sknd
     public:
         
         Composer( const Dict<const Operator*>& operators, const ErrorCallback error, const unsigned flags )
-        : _operators(operators), _error(error), _flags(flags) {}
+        : _operators(operators), _flags(flags), _error(error) {}
         
         Result<Model> operator()( const std::string& graph_name,
                                  const Dict<ValueExpr>& attribs = {}, const Dict<Typename>& dtypes = {} )

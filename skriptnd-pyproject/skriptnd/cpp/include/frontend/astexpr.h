@@ -85,7 +85,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << value;
             if ( value == (int_t)value )
@@ -105,7 +105,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << value;
         }
@@ -121,7 +121,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << std::boolalpha << value;
         }
@@ -137,7 +137,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << '\'' << value << '\'';
         }
@@ -153,7 +153,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << name;
         }
@@ -174,7 +174,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << '[';
             for ( size_t i = 0; i < items.size(); ++i )
@@ -199,7 +199,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << *array;
             if ( index->kind == Expr::List )
@@ -224,7 +224,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << *tensor;
             os << '[';
@@ -253,7 +253,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             if ( first )
             {
@@ -284,7 +284,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << '(';
             for ( size_t i = 0; i < items.size(); ++i )
@@ -309,7 +309,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             const bool parenthesize = item->kind == Expr::Unary || item->kind == Expr::Binary || item->kind == Expr::Select || item->kind == Expr::Fold;
             if ( parenthesize )
@@ -344,7 +344,7 @@ namespace sknd
         {
         }
 
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << Lexer::str(op) << *arg;
         }
@@ -362,7 +362,7 @@ namespace sknd
         {
         }
 
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             const bool paren_left = left->kind == Binary || left->kind == Fold || left->kind == Select;
             if ( paren_left )
@@ -402,7 +402,7 @@ namespace sknd
         {
         }
 
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << *cond << " ? " << *left;
             if ( right )
@@ -424,7 +424,7 @@ namespace sknd
         {
         }
 
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << *condition << " ?? " << *alternate;
         }
@@ -441,7 +441,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << *left << " is " << *right;
         }
@@ -458,7 +458,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << *item << " in " << *pack;
         }
@@ -475,7 +475,7 @@ namespace sknd
         {
         }
 
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             const bool paren = pack->kind == Binary || pack->kind == Select;
             
@@ -510,7 +510,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << type << '(';
             if ( arg )
@@ -533,7 +533,7 @@ namespace sknd
         {
         }
 
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << '`' << func << '`' << '(' << *arg << ')';
         }
@@ -550,7 +550,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             size_t offset = 0;
             os << '"';
@@ -574,7 +574,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << '|' << *index;
             if ( lower_value && upper_value )
@@ -597,7 +597,7 @@ namespace sknd
         {
         }
         
-        void print( std::ostream& os ) const
+        void print( std::ostream& os ) const override
         {
             os << *pack << "[" << *index << "] <- " << *value;
         }

@@ -158,50 +158,50 @@ namespace sknd
     public:
         
         ValueExpr( std::nullptr_t = nullptr )
-        : _kind(Null), _dtype(Typename::Type), _index(variant_data::index_of<nullptr_t>()), _packed(false)
+        : _kind(Null), _dtype(Typename::Type), _index((index_type)variant_data::index_of<nullptr_t>()), _packed(false)
         {
         }
         
         ValueExpr( const int& value )
-        : _kind(Literal), _dtype(Typename::Int), _index(variant_data::index_of<int_t>()), _packed(false), _data((int_t)value)
+        : _kind(Literal), _dtype(Typename::Int), _index((index_type)variant_data::index_of<int_t>()), _packed(false), _data((int_t)value)
         {
         }
         
         ValueExpr( const bool& value )
-        : _kind(Literal), _dtype(Typename::Bool), _index(variant_data::index_of<bool_t>()), _packed(false), _data((bool_t)value)
+        : _kind(Literal), _dtype(Typename::Bool), _index((index_type)variant_data::index_of<bool_t>()), _packed(false), _data((bool_t)value)
         {
         }
         
         ValueExpr( const float& value )
-        : _kind(Literal), _dtype(Typename::Real), _index(variant_data::index_of<real_t>()), _packed(false), _data((real_t)value)
+        : _kind(Literal), _dtype(Typename::Real), _index((index_type)variant_data::index_of<real_t>()), _packed(false), _data((real_t)value)
         {
         }
         
         ValueExpr( const double& value )
-        : _kind(Literal), _dtype(Typename::Real), _index(variant_data::index_of<real_t>()), _packed(false), _data((real_t)value)
+        : _kind(Literal), _dtype(Typename::Real), _index((index_type)variant_data::index_of<real_t>()), _packed(false), _data((real_t)value)
         {
         }
         
         ValueExpr( const char* value )
-        : _kind(Literal), _dtype(Typename::Str), _index(variant_data::index_of<str_t>()), _packed(false), _data((str_t)value)
+        : _kind(Literal), _dtype(Typename::Str), _index((index_type)variant_data::index_of<str_t>()), _packed(false), _data((str_t)value)
         {
         }
         
         template<typename T, typename = std::enable_if_t<is_typename<T>>>
         ValueExpr( const T& value )
-        : _kind(Literal), _dtype(typename_of<T>::value), _index(variant_data::index_of<T>()), _packed(false), _data(value)
+        : _kind(Literal), _dtype(typename_of<T>::value), _index((index_type)variant_data::index_of<T>()), _packed(false), _data(value)
         {
         }
         
         template<typename T, typename = std::enable_if_t<variant_data::contains<T>() && !is_typename<T>>>
         ValueExpr( const T& value, const Typename type, const bool packed = false )
-        : _kind(kind_of<T>()), _dtype(type), _index(variant_data::index_of<T>()), _packed(packed), _data(value)
+        : _kind(kind_of<T>()), _dtype(type), _index((index_type)variant_data::index_of<T>()), _packed(packed), _data(value)
         {
         }
         
         template<typename T, typename = std::enable_if_t<variant_data::contains<T>() && !is_typename<T>>>
         ValueExpr( T&& value, const Typename type, const bool packed = false )
-        : _kind(kind_of<T>()), _dtype(type), _index(variant_data::index_of<T>()), _packed(packed), _data(std::forward<T>(value))
+        : _kind(kind_of<T>()), _dtype(type), _index((index_type)variant_data::index_of<T>()), _packed(packed), _data(std::forward<T>(value))
         {
         }
         
@@ -1085,13 +1085,13 @@ namespace sknd
 
 
     inline ValueExpr::ValueExpr( const ValueExpr* values, const size_t size, const Typename type )
-    : _kind(List), _dtype(type), _index(variant_data::index_of<ListExpr>()), _packed(true)
+    : _kind(List), _dtype(type), _index((index_type)variant_data::index_of<ListExpr>()), _packed(true)
     {
         _data = ListExpr{ std::vector<ValueExpr>(values, values + size) };
     }
 
     inline ValueExpr::ValueExpr( const ValueExpr* values, const size_t size, const size_t stride, const Typename type )
-    : _kind(List), _dtype(type), _index(variant_data::index_of<ListExpr>()), _packed(true)
+    : _kind(List), _dtype(type), _index((index_type)variant_data::index_of<ListExpr>()), _packed(true)
     {
         std::vector<ValueExpr> items(size);
         for ( size_t i = 0; i < size; ++i, values += stride )
@@ -1102,12 +1102,12 @@ namespace sknd
     }
 
     inline ValueExpr::ValueExpr( const SizeAccessExpr& access )
-    : _kind(SizeAccess), _dtype(Typename::Int), _index(variant_data::index_of<SizeAccessExpr>()), _packed(false), _data(access)
+    : _kind(SizeAccess), _dtype(Typename::Int), _index((index_type)variant_data::index_of<SizeAccessExpr>()), _packed(false), _data(access)
     {
     }
     
     inline ValueExpr::ValueExpr( const TensorAccessExpr& access )
-    : _kind(TensorAccess), _dtype(access.tensor.dtype()), _index(variant_data::index_of<TensorAccessExpr>()), _packed(false), _data(access)
+    : _kind(TensorAccess), _dtype(access.tensor.dtype()), _index((index_type)variant_data::index_of<TensorAccessExpr>()), _packed(false), _data(access)
     {
     }
 

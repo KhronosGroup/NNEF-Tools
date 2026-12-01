@@ -502,7 +502,7 @@ namespace sknd
             bool tensor = block != Lexer::Block::Attrib;
             const Type type = make_type(type_id.second, optional, tensor, packed, dynamic);
             auto repeats = Extent{ repeats_position, repeats_value, repeats_bound, false, dynamic_repeats };
-            return Param{ position, name, type, type_alias, rank, shape, repeats, default_value, default_bounds };
+            return Param{ {position, name, type, type_alias, rank, shape, repeats}, default_value, default_bounds };
         }
         
         static Result<Shared<Shapedef>> parse_shape( Lexer& lexer, const std::string& name = {}, unsigned flags = 0 )

@@ -2120,6 +2120,11 @@ namespace sknd
                 {
                     return nullptr;
                 }
+                default:
+                {
+                    assert(false);
+                    return nullptr;
+                }
             }
         }
         

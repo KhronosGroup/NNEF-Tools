@@ -45,6 +45,7 @@ namespace sknd
             TensorRef( nullptr_t = nullptr ) : _data(nullptr) {}
             TensorRef( T* tensor ) : _data(tensor) {}
             TensorRef( P* pack ) : _data(pack) {}
+            TensorRef( const TensorRef& other ) : _data(other._data) {}
             
             TensorRef& operator=( T* tensor )
             {
