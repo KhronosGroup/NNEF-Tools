@@ -388,6 +388,24 @@ namespace sknd
             return {};
         }
         
+        Result<void> expect( const Keyword keyword )
+        {
+            if ( _categ != Category::Keyword || _index != (size_t)keyword )
+            {
+                return Error(_position, "expected keyword '%s'; got '%s'", str(keyword), _token.c_str());
+            }
+            return {};
+        }
+        
+        Result<void> expect( const Operator opertor )
+        {
+            if ( _categ != Category::Operator || _index != (size_t)opertor )
+            {
+                return Error(_position, "expected operator '%s'; got '%s'", str(opertor), _token.c_str());
+            }
+            return {};
+        }
+        
         Result<void> accept()
         {
             return next();

@@ -464,7 +464,7 @@ namespace sknd
         }
         
         Result<Graph*>
-        compose_subgraph( const ControlFlow& expr, const Dict<Symbol>& symbols,
+        compose_subgraph( const ControlFlow& expr, Dict<Symbol>& symbols,
                          Model& model, Graph& parent, const std::optional<std::string>& scope )
         {
             auto& graph = new_graph(model, &parent, next_graph_name());
@@ -483,7 +483,7 @@ namespace sknd
         }
         
         Result<std::tuple<std::vector<TensorRef>,std::vector<TensorRef>>>
-        compose_expression( const ControlFlow& ctrl, const Dict<Symbol>& symbols, Model& model, Graph& graph,
+        compose_expression( const ControlFlow& ctrl, Dict<Symbol>& symbols, Model& model, Graph& graph,
                              const std::optional<std::string>& scope )
         {
             if ( ctrl.is<Branch>() )
@@ -504,7 +504,8 @@ namespace sknd
             else if ( ctrl.is<Region>() )
             {
                 auto& region = ctrl.as<Region>();
-                auto nested_scope = scope && !region.label.empty() ? *scope + region.label + "." : std::optional<std::string>();
+                auto nested_scope = scope && !region.label.empty() ? *scope + region.label + "." : 
+                                    region.publish ? scope : std::optional<std::string>();
                 return compose_region(region, symbols, model, graph, nested_scope);
             }
             else
@@ -519,7 +520,7 @@ namespace sknd
         }
         
         Result<std::tuple<std::vector<TensorRef>,std::vector<TensorRef>>>
-        compose_branch( const Branch& branch, const Dict<Symbol>& symbols,
+        compose_branch( const Branch& branch, Dict<Symbol>& symbols,
                        Model& model, Graph& graph, const std::optional<std::string>& scope )
         {
             TensorRef cond_tensor;
@@ -605,7 +606,7 @@ namespace sknd
         }
         
         Result<std::tuple<std::vector<TensorRef>,std::vector<TensorRef>>>
-        compose_switch( const Switch& swtch, const Dict<Symbol>& symbols,
+        compose_switch( const Switch& swtch, Dict<Symbol>& symbols,
                        Model& model, Graph& graph, const std::optional<std::string>& scope )
         {
             TRY_DECL(expr_value, swtch.expr ? eval(*swtch.expr, symbols) : ValueExpr(nullptr))
@@ -625,17 +626,18 @@ namespace sknd
         }
         
         Result<std::tuple<std::vector<TensorRef>,std::vector<TensorRef>>>
-        compose_loop( const Loop& loop, const Dict<Symbol>& context_symbols,
+        compose_loop( const Loop& loop, Dict<Symbol>& context_symbols,
                      Model& model, Graph& graph, const std::optional<std::string>& scope )
         {
             Dict<Symbol> symbols = context_symbols;
             auto& context = _contexts.at(graph.name);
             
+            std::vector<TensorRef> inputs, outputs;
+            
             if ( !loop.unroll )
             {
                 const size_t nvars = loop.carries.size();
                 
-                std::vector<TensorRef> inputs;
                 for ( auto& [iden, expr] : loop.carries )
                 {
                     TRY_DECL(tensor, eval(*expr, symbols, as_tensor(graph), as_tensor_pack(graph)))
@@ -742,7 +744,7 @@ namespace sknd
                 auto& body_context = _contexts.at(body_graph->name);
                 OrderedDict<ValueExpr> reference_remap;
                 
-                std::vector<TensorRef> outputs(body_graph->outputs.size());
+                outputs.resize(body_graph->outputs.size());
                 for ( size_t i = 0; i < loop.carries.size(); ++i )
                 {
                     outputs[i] = make_tensor_like(graph, body_graph->outputs[i]);
@@ -826,7 +828,6 @@ namespace sknd
                 }
                 
                 graph.operations.push_back(Operation{ "do", {}, attribs, inputs, outputs, internals, {}, std::move(subgraphs), {}, subexprs, true });
-                return std::make_tuple(inputs, outputs);
             }
             else
             {
@@ -836,8 +837,7 @@ namespace sknd
                     return Error(loop.position, "unrolled loop must not have dynamic loop count");
                 }
                 
-                std::vector<TensorRef> inputs;
-                std::vector<TensorRef> outputs(output_count(loop.body));
+                outputs.resize(output_count(loop.body));
                 
                 for ( auto& [iden, expr] : loop.carries )
                 {
@@ -923,16 +923,39 @@ namespace sknd
                         }
                     }
                 }
-                
-                return std::make_tuple(inputs, outputs);
             }
+            
+            for ( auto& [iden, expr] : loop.carries )
+            {
+                symbols.erase(iden.name);
+            }
+            for ( auto& [iden, expr] : loop.scans )
+            {
+                symbols.erase(iden);
+            }
+            if ( loop.index )
+            {
+                symbols.erase(loop.index->name);
+            }
+            context_symbols.swap(symbols);
+            
+            return std::make_tuple(inputs, outputs);
         }
         
         Result<std::tuple<std::vector<TensorRef>,std::vector<TensorRef>>>
-        compose_region( const Region& region, const Dict<Symbol>& context_symbols,
+        compose_region( const Region& region, Dict<Symbol>& context_symbols,
                        Model& model, Graph& graph, const std::optional<std::string>& scope )
         {
-            Dict<Symbol> symbols = context_symbols;
+            Dict<Symbol> region_symbols;
+            if ( !region.publish )
+            {
+                region_symbols = context_symbols;
+                for ( auto& [name, symbol] : region_symbols )
+                {
+                    symbol.inherited = true;
+                }
+            }
+            Dict<Symbol>& symbols = region.publish ? context_symbols : region_symbols;
             
             std::unordered_set<TensorRef> inputs;
             std::unordered_set<TensorRef> internals;
@@ -1002,6 +1025,17 @@ namespace sknd
                 }
                 
                 outputs[i] = tensor;
+            }
+            
+            if ( !region.publish && !region.label.empty() )
+            {
+                for ( auto& [name, symbol] : region_symbols )
+                {
+                    if ( !symbol.inherited )
+                    {
+                        context_symbols.emplace(region.label + "." + name, symbol);
+                    }
+                }
             }
             
             return std::make_tuple(std::vector(inputs.begin(), inputs.end()), std::move(outputs));

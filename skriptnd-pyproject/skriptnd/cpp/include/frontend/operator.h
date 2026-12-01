@@ -124,6 +124,7 @@ namespace sknd
         const std::string label;
         const std::vector<Component> components;
         const std::vector<Shared<Expr>> yields;
+        const bool publish;
     };
     
     struct Branch

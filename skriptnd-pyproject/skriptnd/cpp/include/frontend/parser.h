@@ -1253,15 +1253,20 @@ namespace sknd
             }
             else
             {
+                TRY_DECL(publish, lexer.accept_if(Keyword::Public))
+                if ( publish )
+                {
+                    lexer.expect(Operator::LeftBrace);
+                }
                 if ( lexer.is_token(Operator::LeftBrace) )
                 {
-                    TRY_DECL(region, parse_region(lexer))
+                    TRY_DECL(region, parse_region(lexer, {}, publish))
                     return ControlFlow(std::move(region));
                 }
                 else if ( !lexer.is_token(Category::Identifier) )
                 {
                     TRY_DECL(expr, parse_expr(lexer))
-                    return ControlFlow(Region{ position, {}, {}, { expr } });
+                    return ControlFlow(Region{ position, {}, {}, { expr }, false });
                 }
                 else
                 {
@@ -1296,13 +1301,13 @@ namespace sknd
                             prim = index;
                         }
                         TRY_DECL(expr, parse_expr_with_prim(lexer, prim))
-                        return ControlFlow(Region{ position, {}, {}, { expr } });
+                        return ControlFlow(Region{ position, {}, {}, { expr }, false });
                     }
                 }
             }
         }
         
-        Result<Region> parse_region( Lexer& lexer, const std::string& label = {} )
+        Result<Region> parse_region( Lexer& lexer, const std::string& label = {}, const bool publish = false )
         {
             auto position = lexer.position();
             
@@ -1335,7 +1340,7 @@ namespace sknd
             
             TRY_CALL(lexer.accept(Operator::RightBrace))
             
-            return Region{ position, label, std::move(components), std::move(yields) };
+            return Region{ position, label, std::move(components), std::move(yields), publish };
         }
         
         static Result<Quantization> parse_quantization( Lexer& lexer, bool graph )

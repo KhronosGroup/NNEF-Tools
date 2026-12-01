@@ -59,7 +59,8 @@ namespace sknd
             static const unsigned Result = 0x0800;
             static const unsigned Using = 0x1000;
             static const unsigned Inherited = 0x2000;
-            static const unsigned AllowShadowing = 0x4000;
+            static const unsigned Regional = 0x4000;
+            static const unsigned AllowShadowing = 0x8000;
             
             Position position;
             Type type;
@@ -1034,7 +1035,7 @@ namespace sknd
             check_updates(decls, component.results, updates);
         }
         
-        std::vector<Type> check_control_flow( const ControlFlow& ctrl, const Dict<Declaration>& decls,
+        std::vector<Type> check_control_flow( const ControlFlow& ctrl, Dict<Declaration>& decls,
                                              const bool repeated = false, const size_t nvars = 0 ) const
         {
             if ( ctrl.is<Invocation>() )
@@ -1890,25 +1891,30 @@ namespace sknd
             return types;
         }
         
-        std::vector<Type> check_region( const Region& region, const Dict<Declaration>& decls,
+        std::vector<Type> check_region( const Region& region, Dict<Declaration>& context_decls,
                                        const bool repeated = false, const size_t nvars = 0 ) const
         {
-            Dict<Declaration> _decls = decls;
-            for ( auto& [name, decl] : _decls )
+            Dict<Declaration> region_decls;
+            if ( !region.publish )
             {
-                decl.flags |= Declaration::Inherited;
+                region_decls = context_decls;
+                for ( auto& [name, decl] : region_decls )
+                {
+                    decl.flags |= Declaration::Inherited;
+                }
             }
+            Dict<Declaration>& decls = region.publish ? context_decls : region_decls;
             
             Dict<Definition> defs = {};
             for ( auto& component : region.components )
             {
-                check_component(component, _decls, defs, false);
+                check_component(component, decls, defs, false);
             }
             
             std::vector<Type> types;
             for ( auto& yield : region.yields )
             {
-                auto [type, rank] = check_expr(*yield, _decls);
+                auto [type, rank] = check_expr(*yield, decls);
                 if ( !type || !rank )
                 {
                     return {};
@@ -1932,10 +1938,22 @@ namespace sknd
                 type->tensor = true;
                 types.push_back(*type);
             }
+            
+            if ( !region.publish && !region.label.empty() )
+            {
+                for ( auto& [name, decl] : decls )
+                {
+                    if ( !(decl.flags & Declaration::Inherited) )
+                    {
+                        context_decls[region.label + "." + name] = decl;
+                    }
+                }
+            }
+            
             return types;
         }
         
-        std::vector<Type> check_branch( const Branch& branch, const Dict<Declaration>& decls ) const
+        std::vector<Type> check_branch( const Branch& branch, Dict<Declaration>& decls ) const
         {
             check_condition(*branch.condition, decls);
             
@@ -1984,7 +2002,7 @@ namespace sknd
             return then_type;
         }
         
-        std::vector<Type> check_switch( const Switch& swtch, const Dict<Declaration>& decls ) const
+        std::vector<Type> check_switch( const Switch& swtch, Dict<Declaration>& decls ) const
         {
             Type expr_type;
             if ( swtch.expr )
@@ -2091,7 +2109,7 @@ namespace sknd
             return common_type;
         }
         
-        std::vector<Type> check_loop( const Loop& loop, const Dict<Declaration>& context_decls ) const
+        std::vector<Type> check_loop( const Loop& loop, Dict<Declaration>& context_decls ) const
         {
             auto decls = context_decls;
             for ( auto& [iden, expr] : loop.carries )
@@ -2210,6 +2228,21 @@ namespace sknd
                     }
                 }
             }
+            
+            for ( auto& [iden, expr] : loop.carries )
+            {
+                decls.erase(iden.name);
+            }
+            for ( auto& [iden, expr] : loop.scans )
+            {
+                decls.erase(iden);
+            }
+            if ( loop.index )
+            {
+                decls.erase(loop.index->name);
+            }
+            context_decls.swap(decls);
+            
             return types;
         }
         

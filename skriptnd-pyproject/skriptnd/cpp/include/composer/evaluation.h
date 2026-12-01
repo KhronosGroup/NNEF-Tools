@@ -92,6 +92,7 @@ namespace sknd
             Typename type;
             ValueExpr size;
             Kind kind;
+            bool inherited = false;
             
             Symbol( const ValueExpr& value, const Typename type, const Kind kind )
                 : variant_type(value), type(type), size(value.size()), kind(kind) {}
