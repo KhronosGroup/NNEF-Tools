@@ -387,7 +387,7 @@ def scan_model(source, attribs=None, init_data=True, flags=DefaultCompilerFlags)
     return model
 
 
-def write_model(model, path, operators=None, imports=None, include_variables=True):
+def write_model(model, path, operators=None, imports=None, include_variables=True, block_scopes=None):
     imported = {_split_module_name(op.name) for graph in model.graphs for op in graph.operations}
     imported.update(_split_module_name(tensor.quant['op-name'])
                     for graph in model.graphs for tensor in graph.tensors if tensor.quant)
@@ -410,7 +410,7 @@ def write_model(model, path, operators=None, imports=None, include_variables=Tru
                 print(op, file=file)
                 print('', file=file)
 
-        print_model(model, file)
+        print_model(model, file, block_scopes=block_scopes)
 
     if include_variables:
         module_scope = 'main.'

@@ -35,6 +35,9 @@ def valid_id(name):
 
 class Printer:
 
+    def __init__(self, block_scopes=None):
+        self._block_scopes = block_scopes
+
     def __call__(self, model, file=None):
         self._used_ids = {self._make_id(tensor.name) for tensor in model.tensors}
         self._next_shape_id = 0
@@ -136,8 +139,15 @@ class Printer:
         elif self._is_trivial_graph(target):
             return self._format_value(target.inputs[0])
         else:
-            label = self._make_id(target.name)
-            text = label + ': {\n'
+            if self._block_scopes is None:
+                text = '{'
+            elif self._block_scopes:
+                label = self._make_id(target.name)
+                text = label + ': {'
+            else:
+                text = 'public {'
+
+            text += '\n'
             for op in target.operations:
                 text += "\t\t\t"
                 text += self._format_operation(op.outputs, op.name, op.dtypes.values(),
@@ -301,6 +311,6 @@ class Printer:
         return False
 
 
-def print_model(model, file=None):
-    printer = Printer()
+def print_model(model, file=None, block_scopes=None):
+    printer = Printer(block_scopes=block_scopes)
     printer(model, file)

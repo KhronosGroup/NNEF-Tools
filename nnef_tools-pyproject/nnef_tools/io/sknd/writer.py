@@ -118,10 +118,11 @@ def _build_operation(operation, tensor_map, graph_map):
 
 class Writer(object):
 
-    def __init__(self, operators=None, imports=None, compression=None):
+    def __init__(self, operators=None, imports=None, compression=None, block_scopes=None):
         self._operators = operators
         self._imports = imports
         self._compression = compression
+        self._block_scopes = block_scopes
 
     def __call__(self, model, path, include_variables=True):
         folder = None
@@ -139,8 +140,8 @@ class Writer(object):
                 operators = [text for name, text in six.iteritems(self._operators) if name in used_operators]
 
             sknd_model = _build_model(model)
-            sknd.write_model(sknd_model, folder, operators=operators,
-                             imports=self._imports, include_variables=include_variables)
+            sknd.write_model(sknd_model, folder, operators=operators, imports=self._imports,
+                             include_variables=include_variables, block_scopes=self._block_scopes)
         finally:
             if self._compression is not None and folder:
                 compress(folder, path + '.tgz', compression_level=self._compression)
