@@ -60,18 +60,15 @@ class Printer:
         if value is None:
             return "~"  # null tensor or null shape
         elif isinstance(value, _sknd.Tensor):
-            if self._can_inline(value):
+            if value.items is not None:
+                return "[" + ", ".join(self._format_value(v) for v in value.items) + "]"
+            elif self._can_inline(value):
                 if isinstance(value.value, bool):
                     return "true" if value.value else "false"
                 else:
                     return str(value.value)
             else:
                 return self._make_id(value.name)
-        elif isinstance(value, _sknd.TensorPack):
-            if not value.name.startswith('.'):
-                return self._make_id(value.name)
-            else:
-                return "[" + ", ".join(self._format_value(v) for v in value) + "]"
         elif isinstance(value, _sknd.Graph):
             return value.name
         elif isinstance(value, np.ndarray):
@@ -115,13 +112,11 @@ class Printer:
         if result is None:
             return "~"
         elif isinstance(result, _sknd.Tensor):
-            return self._make_id(result.name)
-        elif isinstance(result, _sknd.TensorPack):
-            if not result.name.startswith('.'):
-                id = self._make_id(result.name)
-                return f"{id}..({repeats})" if repeats is not None else id
+            if result.itemized:
+                return "[" + ", ".join(self._format_result(r, None) for r in result.items) + "]"
             else:
-                return "[" + ", ".join(self._format_result(r, None) for r in result) + "]"
+                id = self._make_id(result.name)
+                return f"{id}..({repeats})" if result.packed and repeats is not None else id
         elif isinstance(result, tuple):
             return ", ".join(self._format_result(r, repeats) for r in result)
         elif isinstance(result, list):
@@ -250,19 +245,15 @@ class Printer:
 
         print("\t@input {", file=file)
         for input in graph.inputs:
-            packed = isinstance(input, _sknd.TensorPack)
-            repeats = len(input) if packed else None
-            param = self._format_param(input.name, input.dtype, input.shape, packed=packed, repeats=repeats)
+            param = self._format_param(input.name, input.dtype, input.shape, packed=input.packed, repeats=input.size)
             print("\t\t" + param + ";", file=file)
         print("\t}", file=file)
 
         print("\t@output {", file=file)
         for output in graph.outputs:
-            packed = isinstance(output, _sknd.TensorPack)
-            repeats = len(output) if packed else None
             shape = [None if isinstance(s, _sknd.Expr) and self._references_outside(s, graph.inputs) else s
                      for s in output.shape]
-            param = self._format_param(output.name, output.dtype, shape, packed=packed, repeats=repeats)
+            param = self._format_param(output.name, output.dtype, shape, packed=output.packed, repeats=output.size)
             print("\t\t" + param + ";", file=file)
         print("\t}", file=file)
 
@@ -292,7 +283,8 @@ class Printer:
         if any(tensor.quant for tensor in graph.tensors):
             print("\t@quantize {", file=file)
             for tensor in graph.tensors:
-                if tensor.quant and not (tensor.is_constant and self._can_inline(tensor)) and not tensor in internals:
+                if tensor.quant and not (tensor.is_constant and self._can_inline(tensor)) \
+                        and not tensor.itemized and not tensor in internals:
                     op_name = tensor.quant['op-name']
                     attribs = {key: value for key, value in tensor.quant.items() if key != 'op-name'}
                     invocation = self._format_invocation(name=op_name, attribs=attribs)

@@ -58,7 +58,6 @@ static PyObject* Dtype;
 static PyObject* Position;
 static PyObject* Contraction;
 static PyObject* Tensor;
-static PyObject* TensorPack;
 static PyObject* Assertion;
 static PyObject* Operation;
 static PyObject* Graph;
@@ -92,7 +91,6 @@ static PyObject* EmptyDictDefault = (PyObject*)&PyDict_Type;
 struct BuildContext
 {
     std::map<const sknd::Tensor*,PyObject*> tensors;
-    std::map<const sknd::TensorPack*,PyObject*> packs;
     std::map<const sknd::ValueExpr*,PyObject*> subexprs;
 };
 
@@ -294,20 +292,9 @@ static PyObject* buildPyTensorRef( const sknd::TensorRef& ref, const BuildContex
     {
         return buildPyNone();
     }
-    else if ( ref.packed() )
-    {
-        auto it = context.packs.find(&ref.as_pack());
-        if ( it == context.packs.end() )
-        {
-            throw std::runtime_error("Could not map tensor pack '" + ref.name() + "' from C++ to Python");
-        }
-        PyObject* pack = it->second;
-        Py_INCREF(pack);
-        return pack;
-    }
     else
     {
-        auto it = context.tensors.find(&ref.as_tensor());
+        auto it = context.tensors.find(ref.get());
         if ( it == context.tensors.end() )
         {
             throw std::runtime_error("Could not map tensor '" + ref.name() + "' from C++ to Python");
@@ -701,28 +688,19 @@ static PyObject* buildPyTensor( const sknd::Tensor& tensor, const BuildContext& 
     PyObject* name = buildPyStr(tensor.name);
     PyObject* dtype = buildPyDtype(tensor.dtype);
     PyObject* shape = Py_None; // deferred due to references to other tensors
+    PyObject* size = Py_None;   // deferred due to references to other tensors
     PyObject* quant = buildPyAttribs(tensor.quant, context);
     PyObject* value = buildPyValueExpr(tensor.value, context);
     PyObject* variable = buildPyBoolean(tensor.variable);
 
-    return makePyObject(Tensor, name, dtype, shape, quant, value, variable);
-}
-
-static PyObject* buildPyTensorPack( const sknd::TensorPack& pack, const BuildContext& context )
-{
-    PyObject* name = buildPyStr(pack.name);
-    PyObject* dtype = buildPyDtype(pack.dtype);
-    PyObject* shape = Py_None;  // deferred due to references to other tensors
-    PyObject* size = Py_None;   // deferred due to references to other tensors
-
     PyObject* items;
-    if ( pack.items )
+    if ( tensor.items )
     {
-        const size_t count = (size_t)pack.size.as_int();
+        const size_t count = (size_t)tensor.size.as_int();
         items = PyList_New(count);
         for ( size_t i = 0; i < count; ++i )
         {
-            PyObject* item = context.tensors.at(pack.items[i]);
+            PyObject* item = context.tensors.at(tensor.items[i]);
             Py_INCREF(item);
             PyList_SetItem(items, i, item);
         }
@@ -732,7 +710,7 @@ static PyObject* buildPyTensorPack( const sknd::TensorPack& pack, const BuildCon
         items = buildPyNone();
     }
 
-    return makePyObject(TensorPack, name, dtype, shape, size, items);
+    return makePyObject(Tensor, name, dtype, shape, size, items, quant, value, variable);
 }
 
 static PyObject* buildPyContraction( const sknd::Contraction& contraction, const BuildContext& context )
@@ -829,14 +807,6 @@ static PyObject* buildPyGraph( const sknd::Graph& graph, BuildContext& context )
         context.tensors[graph.tensors[i].get()] = tensor;
     }
 
-    PyObject* packs = PyList_New(graph.packs.size());
-    for ( size_t i = 0; i < graph.packs.size(); ++i )
-    {
-        PyObject* pack = buildPyTensorPack(*graph.packs[i], context);
-        PyList_SetItem(packs, i, pack);
-        context.packs[graph.packs[i].get()] = pack;
-    }
-
     PyObject* operations = PyList_New(graph.operations.size());
     for ( size_t i = 0; i < graph.operations.size(); ++i )
     {
@@ -850,15 +820,8 @@ static PyObject* buildPyGraph( const sknd::Graph& graph, BuildContext& context )
         auto py_tensor = PyList_GetItem(tensors, i);
         PyObject* py_shape = buildPyShape(c_tensor->shape, context);
         PyObject_SetAttrString(py_tensor, "shape", py_shape);
-    }
-    for ( size_t i = 0; i < graph.packs.size(); ++i )
-    {
-        auto& c_pack = graph.packs[i];
-        auto py_pack = PyList_GetItem(packs, i);
-        PyObject* py_shape = buildPyShape(c_pack->shape, context);
-        PyObject_SetAttrString(py_pack, "shape", py_shape);
-        PyObject* py_size = buildPyValueExpr(c_pack->size, context);
-        PyObject_SetAttrString(py_pack, "size", py_size);
+        PyObject* py_size = buildPyValueExpr(c_tensor->size, context);
+        PyObject_SetAttrString(py_tensor, "size", py_size);
     }
 
     PyObject* inputs = PyTuple_New(graph.inputs.size());
@@ -881,7 +844,7 @@ static PyObject* buildPyGraph( const sknd::Graph& graph, BuildContext& context )
 
     PyObject* parent = Py_None;
 
-    return makePyObject(Graph, parent, name, operations, inputs, outputs, tensors, packs, asserts);
+    return makePyObject(Graph, parent, name, operations, inputs, outputs, tensors, asserts);
 }
 
 static PyObject* buildPyModel( const sknd::Model& model )
@@ -1172,15 +1135,13 @@ PyMODINIT_FUNC INIT_FUNC_NAME(void)
 
     Contraction = makeDataClass(module, "Contraction", { "left", "right", "condition", "assignment", "locals", "bounds", "subscripts", "axes" });
 
-    Tensor = makeDataClass(module, "Tensor", { "name", "dtype", "shape", "quant", "value", "variable" },
-                           { buildPyNone(), buildPyNone(), buildPyBoolean(false) });
-    TensorPack = makeDataClass(module, "TensorPack", { "name", "dtype", "shape", "size", "items" },
-                               { buildPyInt(0), buildPyInt(0), buildPyNone() });
+    Tensor = makeDataClass(module, "Tensor", { "name", "dtype", "shape", "size", "items", "quant", "value", "variable" },
+                           { buildPyNone(), buildPyNone(), buildPyNone(), buildPyNone(), buildPyBoolean(false) });
     Assertion = makeDataClass(module, "Assertion", { "condition", "message", "args" });
 
     Operation = makeDataClass(module, "Operation", { "name", "dtypes", "attribs", "inputs", "outputs", "internals", "contractions", "subgraphs", "asserts", "subexprs", "is_intrinsic" },
                               { EmptyDictDefault, EmptyDictDefault, EmptyTupleDefault, EmptyTupleDefault, EmptyListDefault, EmptyListDefault, EmptyListDefault, EmptyListDefault, EmptyListDefault, buildPyBoolean(true) });
-    Graph = makeDataClass(module, "Graph", { "parent", "name", "operations", "inputs", "outputs", "tensors", "packs", "asserts" },
+    Graph = makeDataClass(module, "Graph", { "parent", "name", "operations", "inputs", "outputs", "tensors", "asserts" },
                           { EmptyListDefault, EmptyTupleDefault, EmptyTupleDefault, EmptyListDefault, EmptyListDefault, EmptyListDefault });
     Model = makeDataClass(module, "Model", { "name", "graphs" }, { EmptyListDefault });
 

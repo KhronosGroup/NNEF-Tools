@@ -50,16 +50,11 @@ Tensor = _sknd.Tensor           # dataclass('Tensor', {
                                 #   'name': str,
                                 #   'dtype': Dtype,
                                 #   'shape': Tuple[Expr],
+                                #   'size': Expr,
+                                #   'items': List[Tensor],
                                 #   'quant': Dict[str, object]},
                                 #   'value': object,
                                 #   'variable': bool,
-                                # })
-TensorPack = _sknd.TensorPack   # dataclass('TensorPack', {
-                                #   'name': str,
-                                #   'dtype': Dtype,
-                                #   'shape': Tuple[Expr],
-                                #   'size': Expr,
-                                #   'items': List[Tensor],
                                 # })
 Operation = _sknd.Operation     # dataclass('Operation', {
                                 #   'name': str,
@@ -120,13 +115,13 @@ TensorAccess.dtype = property(lambda access: access.tensor.dtype)
 PlaceholderExpr.dtype = property(lambda access: Dtype.Int)
 
 SizeAccess.size = property(lambda access: None)
-TensorAccess.size = property(lambda access: access.tensor.size if isinstance(access.tensor, TensorPack) and access.item is None else
+TensorAccess.size = property(lambda access: access.tensor.size if access.tensor.packed and access.item is None else
                              next(index.size for index in access.indices if isinstance(index, Expr) and index.packed))
 PlaceholderExpr.size = property(lambda expr: None)
 IdentifierExpr.size = property(lambda expr: None)
 BoundedExpr.size = property(lambda expr: None)
 ReferenceExpr.size = property(lambda expr: expr.target.size)
-ShapeAccess.size = property(lambda access: len(access.tensor.shape) if access.dim is None else access.tensor.size if isinstance(access.tensor, TensorPack) and access.packed else None)
+ShapeAccess.size = property(lambda access: len(access.tensor.shape) if access.dim is None else access.tensor.size if access.tensor.packed and access.packed else None)
 CastExpr.size = property(lambda expr: expr.arg.size)
 UnaryExpr.size = property(lambda expr: expr.arg.size)
 BinaryExpr.size = property(lambda expr: expr.left.size or expr.right.size)
@@ -136,7 +131,7 @@ ListExpr.size = property(lambda expr: len(expr.items))
 SubscriptExpr.size = property(lambda expr: expr.index.size)
 
 SizeAccess.packed = property(lambda access: False)
-TensorAccess.packed = property(lambda access: (isinstance(access.tensor, TensorPack) and access.item is None) or
+TensorAccess.packed = property(lambda access: (access.tensor.packed and access.item is None) or
                                               any(isinstance(index, Expr) and index.packed for index in access.indices))
 PlaceholderExpr.packed = property(lambda expr: False)
 IdentifierExpr.packed = property(lambda expr: False)
@@ -200,16 +195,11 @@ UniformExpr.__str__ = lambda x: f"[{x.value} ..({x.size})]"
 RangeExpr.__str__ = lambda x: f"({x.first}:{x.last}{':'+str(x.stride) if x.stride != 1 else ''})"
 
 Tensor.__hash__ = lambda tensor: hash(tensor.name)
+Tensor.packed = property(lambda tensor: tensor.size is not None)
+Tensor.itemized = property(lambda tensor: tensor.items is not None)
 Tensor.is_activation = property(lambda tensor: tensor.value is None and not tensor.variable)
 Tensor.is_variable = property(lambda tensor: tensor.variable)
 Tensor.is_constant = property(lambda tensor: tensor.value is not None and not tensor.variable)
-
-TensorPack.__hash__ = lambda pack: hash(pack.name)
-TensorPack.__len__ = lambda pack: len(pack.items)
-TensorPack.__getitem__ = lambda pack, i: pack.items[i]
-TensorPack.__iter__ = lambda pack: iter(pack.items)
-TensorPack.packed = property(lambda pack: True)
-TensorPack.itemized = property(lambda pack: pack.items is not None)
 
 Operation.constants = property(lambda op: (tensor for tensor in op.internals if tensor.is_constant))
 Operation.variables = property(lambda op: (tensor for tensor in op.internals if tensor.is_variable))
@@ -225,7 +215,6 @@ Graph.activations = property(lambda graph: (tensor for tensor in graph.tensors i
 Graph.intermediates = property(lambda graph: (tensor for op in graph.operations for tensor in _itemize(op.outputs)))
 
 Model.tensors = property(lambda model: (tensor for graph in model.graphs for tensor in graph.tensors))
-Model.packs = property(lambda model: (pack for graphs in model.graphs for pack in graphs.packs))
 Model.variables = property(lambda model: (tensor for tensor in model.tensors if tensor.is_variable))
 Model.constants = property(lambda model: (tensor for tensor in model.tensors if tensor.is_constant))
 Model.activations = property(lambda model: (tensor for tensor in model.tensors if tensor.is_activation))
@@ -247,7 +236,6 @@ RangeExpr.__len__ = lambda expr: expr.size
 RangeExpr.__getitem__ = lambda expr, i: expr.first + i * expr.stride
 RangeExpr.__iter__ = lambda expr: (expr.first + i * expr.stride for i in range(expr.size))
 
-collections.abc.Sequence.register(TensorPack)
 collections.abc.Sequence.register(ListExpr)
 collections.abc.Sequence.register(UniformExpr)
 collections.abc.Sequence.register(RangeExpr)
@@ -661,10 +649,8 @@ def _replace_tensor_usage(graph, tensor_remap):
     for tensor in graph.tensors:
         for expr in tensor.shape:
             _replace_tensor_accesses(expr, tensor_remap)
-    for pack in graph.packs:
-        for expr in pack.shape:
-            _replace_tensor_accesses(expr, tensor_remap)
-        _replace_tensor_accesses(pack.size, tensor_remap)
+        if tensor.packed:
+            _replace_tensor_accesses(tensor.size, tensor_remap)
 
 
 def _inline_name(name, scope):
@@ -682,7 +668,6 @@ def inline_compounds(model, filter=lambda op: True, inline_names=True):
                 body = op.subgraphs[0]
                 ops.extend(body.operations)
                 graph.tensors.extend(body.tensors)
-                graph.packs.extend(body.packs)
                 if inline_names:
                     for tensor in body.tensors:
                         tensor.name = _inline_name(tensor.name, body.name)
@@ -697,7 +682,6 @@ def inline_compounds(model, filter=lambda op: True, inline_names=True):
 
         graph.operations = ops
         graph.tensors = [tensor for tensor in graph.tensors if tensor not in tensor_remap]
-        graph.packs = [pack for pack in graph.packs if pack not in tensor_remap]
 
         _replace_tensor_usage(graph, tensor_remap)
 
@@ -734,8 +718,9 @@ def item_name(pack_name, idx):
 
 def itemize_packs(model):
     for graph in model.graphs:
-        for pack in graph.packs:
-            if pack.items is None and isinstance(pack.size, int):
-                pack.items = [Tensor(item_name(pack.name, i), pack.dtype, item_shape(pack.shape, i))
-                              for i in range(pack.size)]
-                graph.tensors.extend(pack.items)
+        for tensor in graph.tensors:
+            if isinstance(tensor.size, int) and tensor.items is None:
+                tensor.items = [Tensor(item_name(tensor.name, i), tensor.dtype, item_shape(tensor.shape, i))
+                              for i in range(tensor.size)]
+                graph.tensors.extend(tensor.items)
+        graph.tensors = [tensor for tensor in graph.tensors if not tensor.packed] + [tensor for tensor in graph.tensors if tensor.packed]

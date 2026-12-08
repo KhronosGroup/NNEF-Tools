@@ -498,14 +498,10 @@ namespace sknd
             {
                 replace_tensor_accesses(expr, tensor_remap);
             }
-        }
-        for ( auto& pack : graph.packs )
-        {
-            for ( auto& expr : pack->shape )
+            if ( tensor->size != nullptr )
             {
-                replace_tensor_accesses(expr, tensor_remap);
+                replace_tensor_accesses(tensor->size, tensor_remap);
             }
-            replace_tensor_accesses(pack->size, tensor_remap);
         }
     }
 
@@ -532,7 +528,6 @@ namespace sknd
                     auto& body = *op.subgraphs.front();
                     std::move(body.operations.begin(), body.operations.end(), std::back_inserter(ops));
                     std::move(body.tensors.begin(), body.tensors.end(), std::back_inserter(graph.tensors));
-                    std::move(body.packs.begin(), body.packs.end(), std::back_inserter(graph.packs));
                     for ( size_t i = 0; i < op.outputs.size(); ++i )
                     {
                         tensor_remap[body.outputs[i]] = op.outputs[i];
@@ -551,10 +546,7 @@ namespace sknd
             
             auto last_tensor = std::remove_if(graph.tensors.begin(), graph.tensors.end(),
                                               [&]( const auto& tensor ){ return tensor_remap.count(tensor.get()) != 0; });
-            auto last_pack = std::remove_if(graph.packs.begin(), graph.packs.end(),
-                                            [&]( const auto& pack ){ return tensor_remap.count(pack.get()) != 0; });
             graph.tensors.erase(last_tensor, graph.tensors.end());
-            graph.packs.erase(last_pack, graph.packs.end());
         }
         
         for ( auto& graph : model.graphs )
@@ -616,7 +608,7 @@ namespace sknd
 
     Tensor* make_tensor( Graph& graph, const std::string& name, const Typename dtype, const Shape& shape )
     {
-        auto tensor = std::make_unique<Tensor>(Tensor{ name, dtype, shape, {}, {}, nullptr, false });
+        auto tensor = std::make_unique<Tensor>(Tensor{ name, dtype, shape, {}, {}, {}, {}, nullptr, false });
         graph.tensors.push_back(std::move(tensor));
         return graph.tensors.back().get();
     }
@@ -625,18 +617,22 @@ namespace sknd
     {
         for ( auto& graph : model.graphs )
         {
-            for ( auto& pack : graph->packs )
+            for ( auto& tensor : graph->tensors )
             {
-                if ( !pack->items && pack->size.is_literal() )
+                if ( tensor->size.is_literal() && !tensor->items )
                 {
-                    auto size = (size_t)pack->size.as_int();
-                    pack->items = std::make_unique<Tensor*[]>(size);
+                    auto size = (size_t)tensor->size.as_int();
+                    tensor->items = std::make_unique<Tensor*[]>(size);
                     for ( size_t i = 0; i < size; ++i )
                     {
-                        pack->items[i] = make_tensor(*graph, item_name(pack->name, i), pack->dtype, item_shape(pack->shape, i));
+                        tensor->items[i] = make_tensor(*graph, item_name(tensor->name, i), tensor->dtype, item_shape(tensor->shape, i));
                     }
                 }
             }
+            std::stable_partition(graph->tensors.begin(), graph->tensors.end(), []( const auto& tensor )
+            {
+                return tensor->size == nullptr;
+            });
         }
     }
 

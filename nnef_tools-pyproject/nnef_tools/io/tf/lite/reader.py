@@ -122,7 +122,7 @@ def read_flatbuffers(filename):
         buffer = fbmodel.Buffers(tensor.Buffer())
         data = _get_data_as_ndarray(buffer, dtype, shape)
         quant = _get_quantization(tensor)
-        tensors.append(Tensor(graph, name, shape, dtype, data, quant))
+        tensors.append(Tensor(graph, name=name, shape=shape, dtype=dtype, data=data, quant=quant))
 
     for i in range(subgraph.OperatorsLength()):
         operator = subgraph.Operators(i)

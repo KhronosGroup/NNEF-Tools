@@ -164,19 +164,19 @@ def replace_tensor_in_tuple(items, old_tensor, new_tensor):
 
 
 def replace_tensor_in_arg(arg, old_tensor, new_tensor):
-    if isinstance(arg, TensorPack):
-        if arg.items:
-            for i, item in enumerate(arg.items):
-                if item is old_tensor:
-                    arg.items[i] = new_tensor
-        return arg
-    elif isinstance(arg, list):
+    if isinstance(arg, list):
         for i, item in enumerate(arg):
             if item is old_tensor:
                 arg[i] = new_tensor
         return arg
     elif isinstance(arg, Tensor):
-        return new_tensor if arg is old_tensor else arg
+        if arg is old_tensor:
+            return new_tensor
+        if arg.items is not None:
+            for i, item in enumerate(arg.items):
+                if item is old_tensor:
+                    arg.items[i] = new_tensor
+        return arg
     else:
         return arg
 
@@ -361,12 +361,11 @@ def remove_unused_tensors(arg):
 
 
 def recursive_itemize(arg):
-    if isinstance(arg, TensorPack):
-        if arg.items:
-            for item in arg.items:
-                yield from recursive_itemize(item)
-    elif isinstance(arg, (list, tuple)):
+    if isinstance(arg, (list, tuple)):
         for item in arg:
+            yield from recursive_itemize(item)
+    elif isinstance(arg, Tensor) and arg.items:
+        for item in arg.items:
             yield from recursive_itemize(item)
     else:
         yield arg

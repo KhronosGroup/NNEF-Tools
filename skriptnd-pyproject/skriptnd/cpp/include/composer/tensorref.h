@@ -35,90 +35,61 @@ namespace sknd
     namespace impl
     {
     
-        template<typename T, typename P, typename V>
+        template<typename T, typename V>
         class TensorRef
         {
-            typedef Variant<nullptr_t,T*,P*> variant_type;
-            
         public:
             
-            TensorRef( nullptr_t = nullptr ) : _data(nullptr) {}
-            TensorRef( T* tensor ) : _data(tensor) {}
-            TensorRef( P* pack ) : _data(pack) {}
-            TensorRef( const TensorRef& other ) : _data(other._data) {}
+            TensorRef( T* tensor = nullptr ) : _tensor(tensor) {}
+            TensorRef( const TensorRef& other ) : _tensor(other._tensor) {}
             
             TensorRef& operator=( T* tensor )
             {
-                _data = tensor;
-                return *this;
-            }
-            
-            TensorRef& operator=( P* pack )
-            {
-                _data = pack;
+                _tensor = tensor;
                 return *this;
             }
             
             TensorRef& operator=( const TensorRef& other )
             {
-                _data = other._data;
+                _tensor = other._tensor;
                 return *this;
+            }
+            
+            operator bool() const
+            {
+                return _tensor != nullptr;
             }
             
             bool packed() const
             {
-                return _data.index() == 2;
+                return _tensor->size != nullptr;
             }
             
             bool itemized() const
             {
-                return packed() && as_pack().items != nullptr;
-            }
-            
-            T& as_tensor()
-            {
-                assert(_data.template is<T*>());
-                return *_data.template as<T*>();
-            }
-            
-            const T& as_tensor() const
-            {
-                assert(_data.template is<T*>());
-                return *_data.template as<T*>();
-            }
-            
-            P& as_pack()
-            {
-                assert(_data.template is<P*>());
-                return *_data.template as<P*>();
-            }
-            
-            const P& as_pack() const
-            {
-                assert(_data.template is<P*>());
-                return *_data.template as<P*>();
+                return _tensor->items != nullptr;
             }
             
         public:
             
             const std::string& name() const
             {
-                return packed() ? as_pack().name : as_tensor().name;
+                return _tensor->name;
             }
             
             const Typename& dtype() const
             {
-                return packed() ? as_pack().dtype : as_tensor().dtype;
+                return _tensor->dtype;
             }
             
             const std::vector<ValueExpr>& shape() const
             {
-                return packed() ? as_pack().shape : as_tensor().shape;
+                return _tensor->shape;
             }
             
             std::vector<ValueExpr>& shape()
             {
-                return packed() ? as_pack().shape : as_tensor().shape;
+                return _tensor->shape;
             }
             
             size_t rank() const
@@ -128,37 +99,37 @@ namespace sknd
             
             const ValueExpr& size() const
             {
-                return packed() ? as_pack().size : V::null();
+                return _tensor->size;
             }
             
             size_t item_count() const
             {
-                return as_pack().size.as_int();
+                return _tensor->size.as_int();
             }
             
             T* operator[]( const size_t idx ) const
             {
-                return as_pack().items[idx];
+                return _tensor->items[idx];
             }
             
             auto begin() const
             {
-                return as_pack().items.get();
+                return _tensor->items.get();
             }
             
             auto end() const
             {
-                return as_pack().items.get() + as_pack().size.as_int();
+                return _tensor->items.get() + _tensor->size.as_int();
             }
             
             const std::map<std::string,ValueExpr>& quant() const
             {
-                return packed() ? as_pack().quant : as_tensor().quant;
+                return _tensor->quant;
             }
             
             std::map<std::string,ValueExpr>& quant()
             {
-                return packed() ? as_pack().quant : as_tensor().quant;
+                return _tensor->quant;
             }
             
             bool is_constant() const
@@ -176,30 +147,40 @@ namespace sknd
                 }
                 else if ( !packed() )
                 {
-                    return as_tensor().value != nullptr;
+                    return _tensor->value != nullptr;
                 }
                 return false;
             }
             
-            T* operator->() { return &as_tensor(); }
-            T& operator*() { return as_tensor(); }
+            T* get()
+            {
+                return _tensor;
+            }
             
-            const T* operator->() const { return &as_tensor(); }
-            const T& operator*() const { return as_tensor(); }
+            const T* get() const
+            {
+                return _tensor;
+            }
             
-            bool operator==( const TensorRef& other ) const { return _data == other._data; }
-            bool operator!=( const TensorRef& other ) const { return _data != other._data; }
-            bool operator==( const nullptr_t& ) const { return _data == nullptr; }
+            T* operator->() { return _tensor; }
+            T& operator*() { return *_tensor; }
+            
+            const T* operator->() const { return _tensor; }
+            const T& operator*() const { return *_tensor; }
+            
+            bool operator==( const TensorRef& other ) const { return _tensor == other._tensor; }
+            bool operator!=( const TensorRef& other ) const { return _tensor != other._tensor; }
+            bool operator==( const nullptr_t& ) const { return _tensor == nullptr; }
             
         private:
             
-            variant_type _data;
+            T* _tensor;
         };
     
     }   // namespace impl
     
 
-    using TensorRef = impl::TensorRef<Tensor,TensorPack,ValueExpr>;
+    using TensorRef = impl::TensorRef<Tensor,ValueExpr>;
 
 }   // namespace sknd
 

@@ -166,8 +166,8 @@ class Transposer:
         if not self.transposed(reference):
             return tensor
 
-        if isinstance(tensor, TensorPack):
-            return [self.transpose_output(item) for item in tensor]
+        if isinstance(tensor, Tensor) and tensor.items is not None:
+            return [self.transpose_output(item) for item in tensor.items]
         else:
             return self.transpose_output(tensor)
 
@@ -223,11 +223,11 @@ class Transposer:
         return not self.transposed(tensor) and self.transposed(other)
 
     def undo_transpose(self, tensor):
-        if isinstance(tensor, TensorPack):
-            if all(not self.transposed(item) for item in tensor):
+        if isinstance(tensor, Tensor) and tensor.items is not None:
+            if all(not self.transposed(item) for item in tensor.items):
                 return tensor
 
-            return [self.undo_transpose(item) for item in tensor]
+            return [self.undo_transpose(item) for item in tensor.items]
         else:
             perm = self.inverse_permutation(tensor.rank)
             if perm == list(range(tensor.rank)):

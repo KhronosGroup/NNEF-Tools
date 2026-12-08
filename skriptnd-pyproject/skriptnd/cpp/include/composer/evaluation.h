@@ -99,7 +99,7 @@ namespace sknd
             Symbol( const ValueExpr& value, const Typename type, const ValueExpr& size, const Kind kind )
                 : variant_type(value), type(type), size(size), kind(kind) {}
             Symbol( const TensorRef& tensor, const Typename type, const Kind kind )
-                : variant_type(tensor), type(type), size(tensor.size()), kind(kind) {}
+                : variant_type(tensor), type(type), size(tensor ? tensor->size : nullptr), kind(kind) {}
             Symbol( const Typename type, const ValueExpr& size, const Kind kind )
                 : variant_type(Valueless()), type(type), size(size), kind(kind) {}
             
@@ -2698,7 +2698,7 @@ namespace sknd
             }
         }
         
-        Result<ValueExpr> eval_shape_expr( const Expr& expr, const Dict<Symbol>& symbols )
+        static Result<ValueExpr> eval_shape_expr( const Expr& expr, const Dict<Symbol>& symbols )
         {
             TRY_DECL(rank, eval_rank(expr, symbols))
             if ( rank == nullptr )
@@ -2741,7 +2741,7 @@ namespace sknd
             }
         }
         
-        Result<void> check_shape_expr( const ValueExpr& value, const Position& position )
+        static Result<void> check_shape_expr( const ValueExpr& value, const Position& position )
         {
             if ( value.is_int() && value.as_int() < 0 )
             {

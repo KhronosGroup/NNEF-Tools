@@ -116,10 +116,8 @@ class Optimizer:
             for tensor in graph.tensors:
                 for item in tensor.shape:
                     self._collect_shape_referenced_tensors_from_expr(item, tensor)
-            for pack in graph.packs:
-                for item in pack.shape:
-                    self._collect_shape_referenced_tensors_from_expr(item, pack)
-                self._collect_shape_referenced_tensors_from_expr(pack.size, pack)
+                if tensor.size is not None:
+                    self._collect_shape_referenced_tensors_from_expr(tensor.size, tensor)
 
     def _collect_shape_referenced_tensors_from_expr(self, value, referrer):
         if isinstance(value, nd.Expr):
@@ -161,9 +159,8 @@ class Optimizer:
             for reference in references:
                 if isinstance(reference, Tensor):
                     reference.shape = self._resolve_shape_references(reference.shape, target, reference)
-                elif isinstance(reference, TensorPack):
-                    reference.shape = self._resolve_shape_references(reference.shape, target, reference)
-                    reference.size = self._resolve_shape_references(reference.size, target, reference)
+                    if reference.size is not None:
+                        reference.size = self._resolve_shape_references(reference.size, target, reference)
                 elif isinstance(reference, Operation):
                     for key, value in reference.attribs.items():
                         reference.attribs[key] = self._resolve_shape_references(value, target, reference)

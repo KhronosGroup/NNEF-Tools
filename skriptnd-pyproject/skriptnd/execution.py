@@ -277,8 +277,11 @@ PYBIND11_MODULE(MODULE_NAME, m) {
 
 
 def _recursive_itemize(arg):
-    if type(arg) is list or type(arg) is tuple or type(arg) is sknd.TensorPack:
+    if isinstance(arg, (list, tuple)):
         for item in arg:
+            yield from _recursive_itemize(item)
+    elif isinstance(arg, sknd.Tensor) and arg.items:
+        for item in arg.items:
             yield from _recursive_itemize(item)
     else:
         yield arg
@@ -297,11 +300,10 @@ def _is_nan(expr):
 
 
 def _format_tensor_access(access, idx=None):
-    is_pack = isinstance(access.tensor, sknd.TensorPack)
-    if not is_pack and _can_inline_tensor(access.tensor):
+    if not access.tensor.packed and _can_inline_tensor(access.tensor):
         return _format_value_expr(access.tensor.value)
 
-    tensor = access.tensor.items[idx] if is_pack and idx is not None else access.tensor
+    tensor = access.tensor.items[idx] if access.tensor.packed and idx is not None else access.tensor
     name = _valid_id(tensor.name)
     subscript = "[" + _format_value_expr(access.item) + "]" if access.item is not None else ""
     indices = "(" + ", ".join(_format_value_expr(index[idx] if sknd.expr_is_packed(index) else index, extent=tensor.shape[dim])
@@ -320,7 +322,7 @@ def _format_nested_loops(contraction, indent):
             elif contraction.right == -math.inf:
                 value = "std::numeric_limits<sknd::rt::int_t>::min()"
 
-        if contraction.left.packed and isinstance(contraction.left.tensor, sknd.TensorPack):
+        if contraction.left.packed and contraction.left.tensor.packed:
             return "".join(indent + f"{_valid_id(tensor.name)} = {value};\n"
                              for tensor in contraction.left.tensor.items)
         else:
@@ -445,7 +447,7 @@ def _format_decl_type(tensor):
 
     rank = len(tensor.shape)
     dtype = _format_dtype(tensor.dtype)
-    if isinstance(tensor, sknd.TensorPack):
+    if tensor.packed:
         if tensor.itemized:
             return f"sknd::rt::TensorList<{rank},{dtype}>"
         else:
@@ -458,7 +460,7 @@ def _format_tensor_declaration(tensor, indent):
     type = _format_decl_type(tensor)
     name = _valid_id(tensor.name)
     shape = ", ".join("-1" if isinstance(s, sknd.Expr) else str(s) for s in tensor.shape)
-    if isinstance(tensor, sknd.TensorPack):
+    if tensor.packed:
         size = "-1" if isinstance(tensor.size, sknd.Expr) else str(tensor.size)
         if tensor.itemized:
             return indent + f"{type} {name}{{{size}}};"
@@ -470,7 +472,7 @@ def _format_tensor_declaration(tensor, indent):
 
 def _format_pack_population(pack, indent):
     name = _valid_id(pack.name)
-    items = ", ".join(_valid_id(item.name) for item in pack)
+    items = ", ".join(_valid_id(item.name) for item in pack.items)
     return indent + f"{name}.populate({items});\n"
 
 
@@ -535,7 +537,7 @@ def _format_value_expr(expr, bracket=True, extent=None):
     elif isinstance(expr, sknd.ShapeAccess):
         name = _valid_id(expr.tensor.name)
         dim = _format_value_expr(expr.dim)
-        if isinstance(expr.tensor, sknd.TensorPack) and expr.packed:
+        if expr.tensor.packed and expr.packed:
             return f"{name}.shapes({dim})"
         else:
             return f"{name}.shape({dim})"
@@ -714,7 +716,7 @@ def _format_value_exprs(expr, bracket=True):
 def _format_shape_propagation(output, indent):
     text = ""
     name = _valid_id(output.name)
-    if isinstance(output, sknd.TensorPack) and _is_dynamic_size(output.size) and not _is_placeholder(output.size):
+    if output.packed and _is_dynamic_size(output.size) and not _is_placeholder(output.size):
         length = _format_value_expr(output.size, bracket=False)
         text += indent + f"{name}.resize({length});\n"
     if any(_is_dynamic_size(expr) and not _is_placeholder(expr) for expr in output.shape):
@@ -742,7 +744,7 @@ def _is_placeholder(expr):
 def _format_packable_tensor_in_comment(tensor):
     if tensor is None:
         return "~"
-    elif not isinstance(tensor, sknd.TensorPack) and _can_inline_tensor(tensor):
+    elif not tensor.packed and _can_inline_tensor(tensor):
         return _format_value_in_comment(tensor.value)
     else:
         return tensor.name
@@ -801,7 +803,7 @@ def _format_operation(op, indent, context):
     deferred_packs = context['deferred_packs']
 
     text += "".join(_format_pack_population(output, indent) for output in op.outputs
-                    if isinstance(output, sknd.TensorPack) and output.itemized and output.name in deferred_packs)
+                    if output.packed and output.itemized and output.name in deferred_packs)
     text += "".join(_format_shape_propagation(output, indent) for output in op.outputs)
     text += _format_control_flow(op, indent, context) if op.is_control_flow else \
             _format_intrinsic(op, indent, context) + "\n" if op.is_intrinsic else \
@@ -848,7 +850,7 @@ def _format_checks_code(graphs, indent, context):
                 if s.id not in placeholders:
                     placeholders[s.id] = []
                 placeholders[s.id].append((arg, dim))
-        if isinstance(input, sknd.TensorPack) and isinstance(input.size, sknd.PlaceholderExpr):
+        if input.packed and isinstance(input.size, sknd.PlaceholderExpr):
             if input.size.id not in placeholders:
                 placeholders[input.size.id] = []
             placeholders[input.size.id].append((arg, None))
@@ -898,7 +900,7 @@ def _format_subgraph(graph, inputs, outputs, indent, context):
 
 def _format_argref(ref, arg):
     lhs = _valid_id(ref.name)
-    rhs = _valid_id(arg.name) + '[$]' if isinstance(arg, sknd.TensorPack) else _valid_id(arg.name)
+    rhs = _valid_id(arg.name) + '[$]' if arg.packed else _valid_id(arg.name)
     return f"auto& {lhs} = {rhs};\n"
 
 
@@ -942,7 +944,7 @@ def _format_intrinsic(op, indent, context):
 
 def _format_invocation(graph, args):
     return _valid_id(graph.name) + "({})".format(", ".join("nullptr" if arg is None else
-                                                 _valid_id(arg.name) + '[$]' if isinstance(arg, sknd.TensorPack) else
+                                                 _valid_id(arg.name) + '[$]' if arg.packed else
                                                  _format_value_expr(arg.value) if _can_inline_tensor(arg) else
                                                  _valid_id(arg.name) for arg in args))
 
@@ -1074,9 +1076,9 @@ def _format_tensor_declarations(model, indent, context):
                 subgraph_io.update({tensor for tensor in op.internals[nvars:nvars+nscans]})
 
     declared_tensors = [tensor for tensor in model.tensors
-                        if tensor.name not in subgraph_io and not _can_inline_tensor(tensor)]
-    declared_packs = [pack for pack in model.packs if pack.name not in subgraph_io]
-    deferred_packs = {pack.name for pack in declared_packs if pack.itemized and any(item.name in subgraph_io for item in pack)}
+                        if not tensor.packed and tensor.name not in subgraph_io and not _can_inline_tensor(tensor)]
+    declared_packs = [tensor for tensor in model.tensors if tensor.packed and tensor.name not in subgraph_io]
+    deferred_packs = {tensor.name for tensor in declared_packs if tensor.itemized and any(item.name in subgraph_io for item in tensor.items)}
 
     text = "\n".join(_format_tensor_declaration(tensor, indent)
                      for tensor in itertools.chain(declared_tensors, declared_packs))

@@ -192,7 +192,7 @@ def build_model(graph_def):
         output_shapes = _get_output_shapes(node.attr)
         if output_shapes is not None:
             name = as_str(node.name)
-            node_outputs[name] = tuple(Tensor(graph, _get_output_name(name, idx), shape=shape, dtype=dtypes.get(name))
+            node_outputs[name] = tuple(Tensor(graph, name=_get_output_name(name, idx), shape=shape, dtype=dtypes.get(name))
                                        for idx, shape in enumerate(output_shapes))
 
     tensors = {tensor.name: tensor for outputs in six.itervalues(node_outputs) for tensor in outputs}

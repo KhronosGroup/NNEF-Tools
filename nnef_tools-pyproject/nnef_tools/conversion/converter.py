@@ -152,7 +152,8 @@ class Converter:
             self._graph_map[graph] = self._graph = Graph(self._model, parent=parent, name=graph.name)
 
             for tensor in graph.tensors:
-                self._tensor_map[tensor] = Tensor(self._graph, name=tensor.name, dtype=tensor.dtype, shape=tensor.shape,
+                self._tensor_map[tensor] = Tensor(self._graph, name=tensor.name, dtype=tensor.dtype, shape=tensor.shape, size=tensor.size,
+                                                  items=[self._tensor_map[item] for item in tensor.items] if tensor.items is not None else None,
                                                   data=tensor.data, quant=copy.deepcopy(tensor.quant), variable=tensor.is_variable)
 
             self._graph.inputs = tuple(self._map_tensor(tensor) for tensor in graph.inputs)

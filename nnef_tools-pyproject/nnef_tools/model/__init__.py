@@ -28,8 +28,10 @@ class Tensor:
     def __init__(self,
                  graph,             # type: Model,
                  name=None,         # type: typing.Optional[str]
-                 shape=None,        # type: typing.Optional[typing.Tuple[int, ...]]
                  dtype=None,        # type: typing.Optional[type]
+                 shape=None,        # type: typing.Optional[typing.Tuple[int, ...]]
+                 size=None,         # type: typing.Optional[int, ...]
+                 items=None,        # type: typing.Optional[typing.List[Tensor]]
                  data=None,         # type: typing.Union[None, np.ndarray, typing.Any]
                  quant=None,        # type: typing.Optional[typing.Dict[str, typing.Any]]
                  variable=None,     # type: typing.Optional[bool]
@@ -41,8 +43,10 @@ class Tensor:
         self._variable = variable if variable is not None else isinstance(data, np.ndarray)
 
         self.name = name            # type: typing.Optional[str]
-        self.shape = shape          # type: typing.Optional[typing.Tuple[int, ...]]
         self.dtype = dtype          # type: typing.Optional[type]
+        self.shape = shape          # type: typing.Optional[typing.Tuple[int, ...]]
+        self.size = size            # type: typing.Optional[int, ...]
+        self.items = items          # type: typing.Optional[typing.List[Tensor]]
         self.data = data            # type: typing.Union[None, np.ndarray, typing.Any]
         self.quant = quant or {}    # type: typing.Optional[typing.Dict[str, typing.Any]]
 
@@ -96,6 +100,15 @@ class Tensor:
         self._name = name
 
     @property
+    def dtype(self):
+        return self._dtype
+
+    @dtype.setter
+    def dtype(self, dtype):
+        assert dtype is None or isinstance(dtype, type)
+        self._dtype = dtype
+
+    @property
     def shape(self):
         return self._shape
 
@@ -105,13 +118,20 @@ class Tensor:
         self._shape = tuple(shape) if shape is not None else None
 
     @property
-    def dtype(self):
-        return self._dtype
+    def size(self):
+        return self._size
 
-    @dtype.setter
-    def dtype(self, dtype):
-        assert dtype is None or isinstance(dtype, type)
-        self._dtype = dtype
+    @size.setter
+    def size(self, size):
+        self._size = size
+
+    @property
+    def items(self):
+        return self._items
+
+    @items.setter
+    def items(self, items):
+        self._items = items
 
     @property
     def rank(self):
@@ -158,103 +178,6 @@ class Tensor:
 
     def __hash__(self):
         return hash(self.name)
-
-
-class TensorPack:
-
-    def __init__(self, graph, name, shape, dtype, size, items):
-        self._graph = graph
-        self.name = name
-        self.shape = shape
-        self.dtype = dtype
-        self.size = size
-        self.items = items
-
-        assert isinstance(graph, Graph)
-        graph._packs.append(self)
-
-    def copy_with(self, graph=None, name=None, dtype=None, shape=None, size=None, items=None):
-        return TensorPack(graph=graph if graph is not None else self.graph,
-                          name=name if name is not None else self.name,
-                          dtype=dtype if dtype is not None else self.dtype,
-                          shape=shape if shape is not None else self.shape,
-                          size=size if size is not None else self.size,
-                          items=items if items is not None else self)
-
-    @property
-    def graph(self):
-        # type: ()->typing.Optional[Graph]
-        return self._graph
-
-    @property
-    def name(self):
-        return self._name
-
-    @name.setter
-    def name(self, name):
-        assert name is None or isinstance(name, str)
-        self._name = name
-
-    @property
-    def shape(self):
-        return self._shape
-
-    @shape.setter
-    def shape(self, shape):
-        assert shape is None or isinstance(shape, (list, tuple))
-        self._shape = tuple(shape) if shape is not None else None
-
-    @property
-    def dtype(self):
-        return self._dtype
-
-    @dtype.setter
-    def dtype(self, dtype):
-        assert dtype is None or isinstance(dtype, type)
-        self._dtype = dtype
-
-    @property
-    def size(self):
-        return self._size
-
-    @size.setter
-    def size(self, size):
-        self._size = size
-
-    @property
-    def rank(self):
-        # type: ()->typing.Optional[int]
-        return len(self.shape) if self.shape is not None else None
-
-    @property
-    def volume(self):
-        # type: ()->typing.Optional[int]
-        return reduce((lambda x, y: x * y), self.shape) if self.shape is not None and \
-                                                           all(s is not None for s in self.shape) else None
-
-    def __repr__(self):
-        return self.name if self.name is not None else _hex_id(self)
-
-    def __str__(self):
-        return '{name}: {dtype}[{shape}]'.format(
-            name=self.name if self.name is not None else _hex_id(self),
-            dtype=self.dtype.__name__ if self.dtype is not None else 'void',
-            shape=', '.join(str(s) for s in self.shape) if self.shape is not None else '...')
-
-    def __hash__(self):
-        return hash(self.name)
-
-    def __len__(self):
-        return len(self.items)
-
-    def __getitem__(self, idx):
-        return self.items[idx]
-
-    def __iter__(self):
-        return iter(self.items)
-
-    def __contains__(self, item):
-        return item in self.items
 
 
 # noinspection PyProtectedMember
@@ -331,7 +254,7 @@ class Operation:
     @inputs.setter
     def inputs(self, tensors):
         # type: (typing.Union[Tensor, typing.List[Tensor], typing.Tuple[Tensor]])->None
-        if isinstance(tensors, (Tensor, TensorPack, list)):
+        if isinstance(tensors, (Tensor, list)):
             tensors = (tensors,)
 
         assert isinstance(tensors, tuple)
@@ -366,7 +289,7 @@ class Operation:
     def outputs(self, tensors):
         # type: (typing.Union[Tensor, typing.List[Tensor], typing.Tuple[Tensor]])->None
 
-        if isinstance(tensors, (Tensor, TensorPack, list)):
+        if isinstance(tensors, (Tensor, list)):
             tensors = (tensors,)
 
         assert isinstance(tensors, tuple)
@@ -798,12 +721,11 @@ def _hex_id(obj):
 
 
 def _recursive_itemize(arg):
-    if isinstance(arg, TensorPack):
-        if arg.items:
-            for item in arg.items:
-                yield from _recursive_itemize(item)
-    elif isinstance(arg, (list, tuple)):
+    if isinstance(arg, (list, tuple)):
         for item in arg:
+            yield from _recursive_itemize(item)
+    elif isinstance(arg, Tensor) and arg.items:
+        for item in arg.items:
             yield from _recursive_itemize(item)
     else:
         yield arg

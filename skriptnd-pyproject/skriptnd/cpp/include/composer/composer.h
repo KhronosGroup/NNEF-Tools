@@ -99,6 +99,7 @@ namespace sknd
             TRY_CALL(compose_graph(model, graph, op, dtypes, attribs))
             
             override_output_shapes(model);
+            move_packs_back(model);
             
             return model;
         }
@@ -130,8 +131,7 @@ namespace sknd
                         output.shape() = context.shapes.at(output);
                         if ( output.packed() )
                         {
-                            auto& pack = output.as_pack();
-                            pack.size = context.sizes.at(output);
+                            output->size = context.sizes.at(output);
                             if ( output.itemized() )
                             {
                                 for ( auto& item : output )
@@ -142,6 +142,17 @@ namespace sknd
                         }
                     }
                 }
+            }
+        }
+        
+        void move_packs_back( Model& model )
+        {
+            for ( auto& graph : model.graphs )
+            {
+                std::stable_partition(graph->tensors.begin(), graph->tensors.end(), []( const auto& tensor )
+                {
+                    return tensor->size == nullptr;
+                });
             }
         }
         
@@ -774,8 +785,7 @@ namespace sknd
                     {
                         auto& output = *body_graph->outputs[i];
                         
-                        auto pack = make_tensor_pack(graph, output.dtype, canonic_size, output.shape);
-                        outputs[i] = TensorRef(pack);
+                        outputs[i] = make_tensor_pack(graph, output.dtype, canonic_size, output.shape);
                         
                         auto shape = propagate_shape_through_region(body_graph->outputs[i], body_context, reference_remap);
                         resolve_access_to_tensors(shape, internals, context);
@@ -850,7 +860,7 @@ namespace sknd
                     if ( is_tensor_expr(*expr, symbols) )
                     {
                         TRY_DECL(input, eval(*expr, symbols, as_tensor(graph), as_tensor_pack(graph)))
-                        itemize(graph, input.as_pack());
+                        itemize(graph, *input);
                         inputs.push_back(input);
                     }
                 }
@@ -912,7 +922,7 @@ namespace sknd
                     }
                     for ( size_t k = loop.carries.size(); k < item_outputs.size(); ++k )
                     {
-                        outputs[k].as_pack().items[i] = &*item_outputs[k];
+                        outputs[k]->items[i] = &*item_outputs[k];
                     }
                     if ( i == repeats.as_int() - 1 )
                     {
@@ -1654,7 +1664,7 @@ namespace sknd
                                      (int)result.size(), (int)output.size().as_int());
                     }
                     
-                    itemize(graph, output.as_pack());
+                    itemize(graph, *output);
                     for ( size_t j = 0; j < result.size(); ++j )
                     {
                         auto& item = result[j];
@@ -1726,13 +1736,13 @@ namespace sknd
                             return Error(item.position, "mismatch between declared and computed pack length (%s vs %s)",
                                          str(canonic_size).c_str(), str(output.size()).c_str());
                         }
-                        output.as_pack().size = canonic_size;
+                        output->size = canonic_size;
                     }
                     
                     bool is_empty_pack = output.packed() && output.dtype() == Typename::Type;
                     if ( is_empty_pack && decl_type != Typename::Type )
                     {
-                        output.as_pack().dtype = decl_type;
+                        output->dtype = decl_type;
                     }
                     
                     if ( !item.name.empty() )
@@ -1742,7 +1752,7 @@ namespace sknd
                             auto name = scoped_name(scope, item.name);
                             if ( output.packed() )
                             {
-                                output.as_pack().name = name;
+                                output->name = name;
                                 if ( output.itemized() )
                                 {
                                     auto size = (size_t)output.size().as_int();
@@ -1754,7 +1764,7 @@ namespace sknd
                             }
                             else
                             {
-                                output.as_tensor().name = name;
+                                output->name = name;
                             }
                         }
                         symbols.insert_or_assign(item.name, Symbol(output, result_type, Symbol::Result));
@@ -2742,7 +2752,7 @@ namespace sknd
                         auto& tensor = symbols.at(as_identifier(*indexer.array).name).as<TensorRef>();
                         if ( tensor.size().is_literal() && has_identifier(*indexer.index, lowering.unroll_index) )
                         {
-                            itemize(graph, (TensorPack&)tensor.as_pack());
+                            itemize(graph, const_cast<Tensor&>(*tensor));
                         }
                     }
                 }
@@ -3367,22 +3377,22 @@ namespace sknd
                             const ValueExpr& value = nullptr, const bool variable = false )
         {
             auto _name = !name.empty() ? name : next_tensor_name();
-            auto tensor = std::make_unique<Tensor>(Tensor{ _name, dtype, shape, {}, {}, value, variable });
+            auto tensor = std::make_unique<Tensor>(Tensor{ _name, dtype, shape, {}, {}, {}, {}, value, variable });
             graph.tensors.push_back(std::move(tensor));
             return graph.tensors.back().get();
         }
         
-        TensorPack* make_tensor_pack( Graph& graph, const Typename dtype, const ValueExpr& size, const Shape& shape,
-                                     const bool itemized = false, const std::string& name = {} )
+        Tensor* make_tensor_pack( Graph& graph, const Typename dtype, const ValueExpr& size, const Shape& shape,
+                                 const bool itemized = false, const std::string& name = {} )
         {
             auto _name = !name.empty() ? name : next_pack_name();
-            auto pack = std::make_unique<TensorPack>(TensorPack{ _name, dtype, shape, size });
+            auto pack = std::make_unique<Tensor>(Tensor{ _name, dtype, shape, size });
             if ( itemized )
             {
                 pack->items = std::make_unique<Tensor*[]>(size.as_int());
             }
-            graph.packs.push_back(std::move(pack));
-            return graph.packs.back().get();
+            graph.tensors.push_back(std::move(pack));
+            return graph.tensors.back().get();
         }
         
         TensorRef make_tensor_like( Graph& graph, const TensorRef& tensor, const std::optional<std::string>& scope = {},
@@ -3447,7 +3457,7 @@ namespace sknd
             return it->second;
         }
         
-        void itemize( Graph& graph, TensorPack& pack )
+        void itemize( Graph& graph, Tensor& pack )
         {
             if ( !pack.items )
             {
@@ -4365,12 +4375,12 @@ namespace sknd
                 replace_dynamic_shapes_with_placeholders(tensor.shape());
                 if ( !tensor.size().is_literal() )
                 {
-                    tensor.as_pack().size = placeholder_for(tensor.size());
+                    tensor->size = placeholder_for(tensor.size());
                 }
             }
             else
             {
-                replace_dynamic_shapes_with_placeholders(tensor.as_tensor().shape);
+                replace_dynamic_shapes_with_placeholders(tensor->shape);
             }
         }
         

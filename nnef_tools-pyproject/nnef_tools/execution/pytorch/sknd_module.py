@@ -103,10 +103,10 @@ class SKNDModule(torch.nn.Module):
         def get_tensor(tensor):
             if tensor is None:
                 return None
-            elif isinstance(tensor, sknd.TensorPack):
+            elif tensor.packed:
                 pack = activations.get(tensor)
                 if pack is None and tensor.itemized:
-                    pack = [activations.get(item) for item in tensor]
+                    pack = [activations.get(item) for item in tensor.items]
                     if any(item is None for item in pack):
                         pack = None
                 return pack
@@ -114,9 +114,9 @@ class SKNDModule(torch.nn.Module):
                 return activations.get(tensor)
 
         def store_activation(sknd_tensor, torch_tensor):
-            if isinstance(sknd_tensor, sknd.TensorPack):
+            if sknd_tensor.packed:
                 if sknd_tensor.itemized:
-                    for sknd_item, torch_item in zip(sknd_tensor, torch_tensor):
+                    for sknd_item, torch_item in zip(sknd_tensor.items, torch_tensor):
                         store_activation(sknd_item, torch_item)
             else:
                 if self._apply_quantization and sknd_tensor.quant and not sknd_tensor.is_variable:
@@ -209,13 +209,13 @@ class SKNDModule(torch.nn.Module):
                 # optimization: remove activations that are not needed any more
                 for input in op.inputs:
                     if input is not None:
-                        if isinstance(input, sknd.TensorPack):
+                        if input.packed:
                             if input.itemized:
-                                for item in input:
+                                for item in input.items:
                                     if item in activations and item not in self._registered and item not in subgraph.outputs \
                                             and op is last_references.get(item):
                                         del activations[item]
-                                if all(item not in activations for item in input) and input in activations:
+                                if all(item not in activations for item in input.items) and input in activations:
                                     del activations[input]
                         else:
                             if input in activations and input not in self._registered and input not in subgraph.outputs \
@@ -269,10 +269,9 @@ class SKNDModule(torch.nn.Module):
             for op in graph.operations:
                 for input in op.inputs:
                     references[input] = op
-                    if isinstance(input, sknd.TensorPack):
-                        if input.itemized:
-                            for item in input:
-                                references[item] = op
+                    if input is not None and input.itemized:
+                        for item in input.items:
+                            references[item] = op
                 for key, value in op.attribs.items():
                     if isinstance(value, sknd.Expr):
                         for tensor in self._referenced_tensors(value):

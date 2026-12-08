@@ -66,27 +66,14 @@ namespace sknd
     {
         std::string name;                                               // name of the tensor in the graph
         Typename dtype;                                                 // data-type of the tensor
-        std::vector<ValueExpr> shape;                                   // shape the tensor (expressed in terms of shape symbols)
+        std::vector<ValueExpr> shape;                                   // shape of the tensor
+        ValueExpr size;                                                 // size if the tensor is packed
+        std::unique_ptr<Tensor*[]> items;                               // items in the pack if pack is explicitly listed
         std::map<std::string,ValueExpr> quant;                          // quantization info for the tensor
         std::vector<char> data;                                         // data of variable tensor
         ValueExpr value;                                                // value of constant tensors
         bool variable;                                                  // whether the tensor is a variable
     };
-
-
-    /*
-     * Data-structure to represent a (dynamic) pack (list) of tensors
-     */
-    struct TensorPack
-    {
-        std::string name;                                               // name of the pack
-        Typename dtype;                                                 // dtype of the tensors in the pack
-        std::vector<ValueExpr> shape;                                   // shape of tensors in the pack (expressed in terms of shape symbols)
-        ValueExpr size;                                                 // canonical dynamic size of the pack
-        std::unique_ptr<Tensor*[]> items;                               // items in the pack if pack is explicitly listed
-        std::map<std::string,ValueExpr> quant;                          // quantization info for the tensor
-    };
-
 
 
     /*
@@ -130,7 +117,6 @@ namespace sknd
         std::vector<TensorRef> inputs;                                  // list of input tensors, items may be packed
         std::vector<TensorRef> outputs;                                 // list of output tensors, items may be packed
         std::vector<std::unique_ptr<Tensor>> tensors;                   // list of tensors in the graph
-        std::vector<std::unique_ptr<TensorPack>> packs;                 // list of tensor packs in the graph
         std::vector<Assertion> asserts;                                 // list of dynamic asserts that need to be checked in run-time
     };
     
@@ -266,16 +252,14 @@ namespace sknd
     inline std::ostream& operator<<( std::ostream& os, const Tensor& tensor )
     {
         os << tensor.name << ": " << str(tensor.dtype) << tensor.shape;
+        if ( tensor.size != nullptr )
+        {
+            os << "..(" << tensor.size << ")";
+        }
         if ( tensor.value != nullptr )
         {
             os << " = " << tensor.value;
         }
-        return os;
-    }
-
-    inline std::ostream& operator<<( std::ostream& os, const TensorPack& pack )
-    {
-        os << pack.name << ": " << str(pack.dtype) << pack.shape << "..(" << pack.size << ")";
         return os;
     }
 
@@ -294,13 +278,9 @@ namespace sknd
             }
             os << ']';
         }
-        else if ( ref.packed() )
-        {
-            os << ref.as_pack();
-        }
         else
         {
-            os << ref.as_tensor();
+            os << *ref;
         }
         return os;
     }
@@ -621,16 +601,8 @@ struct std::hash<sknd::TensorRef>
 {
     std::size_t operator()( const sknd::TensorRef& r ) const noexcept
     {
-        if ( r.packed() )
-        {
-            std::hash<const sknd::TensorPack*> hasher;
-            return hasher(&r.as_pack());
-        }
-        else
-        {
-            std::hash<const sknd::Tensor*> hasher;
-            return hasher(&r.as_tensor());
-        }
+        std::hash<const sknd::Tensor*> hasher;
+        return hasher(&*r);
     }
 };
 

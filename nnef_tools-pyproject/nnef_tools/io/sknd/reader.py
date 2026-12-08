@@ -17,23 +17,17 @@ from ...model import *
 from .utils import *
 
 
-def _build_tensor(graph, sknd_tensor):
+def _build_tensor(graph, sknd_tensor, tensor_map):
     return Tensor(graph,
                   name=sknd_tensor.name,
                   shape=sknd_tensor.shape,
                   dtype=sknd.DtypeToNumpy[sknd_tensor.dtype],
+                  size=sknd_tensor.size,
+                  items=[remap_tensor(item, tensor_map) for item in sknd_tensor.items]
+                         if sknd_tensor.items is not None else None,
                   data=sknd_tensor.value,
                   quant=sknd_tensor.quant,
                   variable=sknd_tensor.variable)
-
-
-def _build_tensor_pack(graph, sknd_pack, tensor_map):
-    return TensorPack(graph,
-                      name=sknd_pack.name,
-                      shape=sknd_pack.shape,
-                      dtype=sknd.DtypeToNumpy[sknd_pack.dtype],
-                      size=sknd_pack.size,
-                      items=[remap_tensor(item, tensor_map) for item in sknd_pack] if sknd_pack.items is not None else None)
 
 
 def _build_operation(graph, sknd_operation, tensor_map, graph_map):
@@ -62,17 +56,12 @@ def _build_graph(sknd_graph, graph_map, tensor_map):
     graph = graph_map[sknd_graph.name]
 
     for tensor in sknd_graph.tensors:
-        tensor_map[tensor.name] = _build_tensor(graph, tensor)
-
-    for pack in sknd_graph.packs:
-        tensor_map[pack.name] = _build_tensor_pack(graph, pack, tensor_map)
+        tensor_map[tensor.name] = _build_tensor(graph, tensor, tensor_map)
 
     for tensor in graph.tensors:
         remap_tensors_in_expr(tensor.shape, tensor_map)
-
-    for pack in graph.packs:
-        remap_tensors_in_expr(pack.shape, tensor_map)
-        remap_tensors_in_expr(pack.size, tensor_map)
+        if tensor.size is not None:
+            remap_tensors_in_expr(tensor.size, tensor_map)
 
     graph.inputs = tuple(remap_tensor(input, tensor_map) for input in sknd_graph.inputs)
     graph.outputs = tuple(remap_tensor(output, tensor_map) for output in sknd_graph.outputs)

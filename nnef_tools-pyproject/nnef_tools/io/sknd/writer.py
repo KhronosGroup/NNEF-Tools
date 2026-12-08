@@ -26,17 +26,12 @@ def _build_model(model):
     tensor_map = {}
     for graph in model.graphs:
         for tensor in graph.tensors:
-            tensor_map[tensor.name] = _build_tensor(tensor)
-
-        for pack in graph.packs:
-            tensor_map[pack.name] = _build_tensor_pack(pack, tensor_map)
+            tensor_map[tensor.name] = _build_tensor(tensor, tensor_map)
 
         for tensor in graph.tensors:
             remap_tensors_in_expr(tensor.shape, tensor_map)
-
-        for pack in graph.packs:
-            remap_tensors_in_expr(pack.shape, tensor_map)
-            remap_tensors_in_expr(pack.size, tensor_map)
+            if tensor.size is not None:
+                remap_tensors_in_expr(tensor.size, tensor_map)
 
     graph_map = {}
     for graph in model.graphs:
@@ -61,21 +56,16 @@ def _build_model(model):
     return sknd_model
 
 
-def _build_tensor(tensor):
+def _build_tensor(tensor, tensor_map):
     return sknd.Tensor(name=tensor.name or "~",
-                       shape=tensor.shape,
                        dtype=sknd.DtypeFromNumpy[tensor.dtype] if tensor.dtype else None,
+                       shape=tensor.shape,
+                       size=tensor.size,
+                       items=[remap_tensor(item, tensor_map) for item in tensor.items]
+                              if tensor.items is not None else None,
                        quant=tensor.quant or (sknd.QuantFromNumpy[tensor.dtype] if tensor.dtype else None),
                        value=tensor.data,
                        variable=tensor.is_variable)
-
-
-def _build_tensor_pack(pack, tensor_map):
-    return sknd.TensorPack(name=pack.name,
-                           shape=pack.shape,
-                           dtype=sknd.DtypeFromNumpy[pack.dtype] if pack.dtype else None,
-                           size=pack.size,
-                           items=[remap_tensor(item, tensor_map) for item in pack] if pack.items is not None else None)
 
 
 def _build_graph(graph, graph_map, tensor_map):
