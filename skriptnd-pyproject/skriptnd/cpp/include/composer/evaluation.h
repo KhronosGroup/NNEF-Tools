@@ -960,7 +960,7 @@ namespace sknd
         {
             auto& symbol = symbols.at(iden.name);
             auto& values = symbol.as<TensorRef>();
-            return values.packed() ? values->items[*idx] : (Tensor*)&*values;
+            return values.packed() ? values->items[*idx].get() : (Tensor*)&*values;
         }
         
         template<typename T, typename = std::enable_if_t<std::is_same_v<T,TensorRef>>>

@@ -622,7 +622,7 @@ namespace sknd
                 if ( tensor->size.is_literal() && !tensor->items )
                 {
                     auto size = (size_t)tensor->size.as_int();
-                    tensor->items = std::make_unique<Tensor*[]>(size);
+                    tensor->items = std::make_unique<TensorRef[]>(size);
                     for ( size_t i = 0; i < size; ++i )
                     {
                         tensor->items[i] = make_tensor(*graph, item_name(tensor->name, i), tensor->dtype, item_shape(tensor->shape, i));

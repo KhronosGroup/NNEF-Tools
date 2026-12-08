@@ -162,9 +162,9 @@ namespace sknd
                 return _tensor->size;
             }
             
-            Span<T*> items() const
+            Span<TensorRef> items() const
             {
-                return Span<T*>(_tensor->items.get(), _tensor->size.as_int());
+                return Span<TensorRef>(_tensor->items.get(), _tensor->size.as_int());
             }
             
             const std::map<std::string,ValueExpr>& quant() const

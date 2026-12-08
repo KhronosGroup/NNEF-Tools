@@ -700,7 +700,7 @@ static PyObject* buildPyTensor( const sknd::Tensor& tensor, const BuildContext& 
         items = PyList_New(count);
         for ( size_t i = 0; i < count; ++i )
         {
-            PyObject* item = context.tensors.at(tensor.items[i]);
+            PyObject* item = context.tensors.at(tensor.items[i].get());
             Py_INCREF(item);
             PyList_SetItem(items, i, item);
         }

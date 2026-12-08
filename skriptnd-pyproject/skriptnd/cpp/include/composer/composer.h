@@ -3390,7 +3390,7 @@ namespace sknd
             auto pack = std::make_unique<Tensor>(Tensor{ _name, dtype, shape, size });
             if ( itemized )
             {
-                pack->items = std::make_unique<Tensor*[]>(size.as_int());
+                pack->items = std::make_unique<TensorRef[]>(size.as_int());
             }
             graph.tensors.push_back(std::move(pack));
             return graph.tensors.back().get();
@@ -3463,7 +3463,7 @@ namespace sknd
             if ( !pack.items )
             {
                 auto size = (size_t)pack.size.as_int();
-                pack.items = std::make_unique<Tensor*[]>(size);
+                pack.items = std::make_unique<TensorRef[]>(size);
                 for ( size_t i = 0; i < size; ++i )
                 {
                     pack.items[i] = make_tensor(graph, pack.dtype, item_shape(pack.shape, i), item_name(pack.name, i));

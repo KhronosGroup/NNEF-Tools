@@ -68,7 +68,7 @@ namespace sknd
         Typename dtype;                                                 // data-type of the tensor
         std::vector<ValueExpr> shape;                                   // shape of the tensor
         ValueExpr size;                                                 // size if the tensor is packed
-        std::unique_ptr<Tensor*[]> items;                               // items in the pack if pack is explicitly listed
+        std::unique_ptr<TensorRef[]> items;                             // items in the pack if pack is explicitly listed
         std::map<std::string,ValueExpr> quant;                          // quantization info for the tensor
         std::vector<char> data;                                         // data of variable tensor
         ValueExpr value;                                                // value of constant tensors
