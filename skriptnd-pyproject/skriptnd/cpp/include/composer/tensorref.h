@@ -35,6 +35,26 @@ namespace sknd
     namespace impl
     {
     
+        template<typename T>
+        class Span
+        {
+        public:
+            
+            constexpr Span() noexcept = default;
+            constexpr Span( T* data, size_t size ) noexcept : _data(data), _size(size) {}
+            
+            constexpr T* begin() const noexcept { return _data; }
+            constexpr T* end() const noexcept { return _data + _size; }
+            constexpr size_t size() const noexcept { return _size; }
+            constexpr T& operator[]( size_t i ) const noexcept { return _data[i]; }
+
+        private:
+            
+            T* _data = nullptr;
+            size_t _size = 0;
+        };
+    
+    
         template<typename T, typename V>
         class TensorRef
         {
@@ -55,10 +75,57 @@ namespace sknd
                 return *this;
             }
             
+            T* get()
+            {
+                return _tensor;
+            }
+            
+            const T* get() const
+            {
+                return _tensor;
+            }
+            
+            T* operator->()
+            {
+                return _tensor;
+            }
+            
+            const T* operator->() const
+            {
+                return _tensor;
+            }
+            
+            T& operator*()
+            {
+                return *_tensor;
+            }
+            
+            const T& operator*() const
+            {
+                return *_tensor;
+            }
+            
+            bool operator==( const TensorRef& other ) const
+            {
+                return _tensor == other._tensor;
+            }
+            
+            bool operator!=( const TensorRef& other ) const
+            {
+                return _tensor != other._tensor;
+            }
+            
+            bool operator==( const nullptr_t& ) const
+            {
+                return _tensor == nullptr;
+            }
+            
             operator bool() const
             {
                 return _tensor != nullptr;
             }
+            
+        public:
             
             bool packed() const
             {
@@ -69,8 +136,6 @@ namespace sknd
             {
                 return _tensor->items != nullptr;
             }
-            
-        public:
             
             const std::string& name() const
             {
@@ -87,11 +152,6 @@ namespace sknd
                 return _tensor->shape;
             }
             
-            std::vector<ValueExpr>& shape()
-            {
-                return _tensor->shape;
-            }
-            
             size_t rank() const
             {
                 return shape().size();
@@ -102,75 +162,15 @@ namespace sknd
                 return _tensor->size;
             }
             
-            size_t item_count() const
+            Span<T*> items() const
             {
-                return _tensor->size.as_int();
-            }
-            
-            T* operator[]( const size_t idx ) const
-            {
-                return _tensor->items[idx];
-            }
-            
-            auto begin() const
-            {
-                return _tensor->items.get();
-            }
-            
-            auto end() const
-            {
-                return _tensor->items.get() + _tensor->size.as_int();
+                return Span<T*>(_tensor->items.get(), _tensor->size.as_int());
             }
             
             const std::map<std::string,ValueExpr>& quant() const
             {
                 return _tensor->quant;
             }
-            
-            std::map<std::string,ValueExpr>& quant()
-            {
-                return _tensor->quant;
-            }
-            
-            bool is_constant() const
-            {
-                if ( itemized() )
-                {
-                    for ( auto& item : *this )
-                    {
-                        if ( item->value == nullptr )
-                        {
-                            return false;
-                        }
-                    }
-                    return true;
-                }
-                else if ( !packed() )
-                {
-                    return _tensor->value != nullptr;
-                }
-                return false;
-            }
-            
-            T* get()
-            {
-                return _tensor;
-            }
-            
-            const T* get() const
-            {
-                return _tensor;
-            }
-            
-            T* operator->() { return _tensor; }
-            T& operator*() { return *_tensor; }
-            
-            const T* operator->() const { return _tensor; }
-            const T& operator*() const { return *_tensor; }
-            
-            bool operator==( const TensorRef& other ) const { return _tensor == other._tensor; }
-            bool operator!=( const TensorRef& other ) const { return _tensor != other._tensor; }
-            bool operator==( const nullptr_t& ) const { return _tensor == nullptr; }
             
         private:
             

@@ -1550,7 +1550,7 @@ namespace sknd
                 }
                 else if ( access.tensor.itemized() )
                 {
-                    return ValueExpr(ShapeAccessExpr{ access.tensor[idx], access.dim }, dtype());
+                    return ValueExpr(ShapeAccessExpr{ access.tensor.items()[idx], access.dim }, dtype());
                 }
                 else
                 {

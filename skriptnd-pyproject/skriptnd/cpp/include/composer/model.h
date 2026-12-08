@@ -268,13 +268,13 @@ namespace sknd
         if ( ref.itemized() )
         {
             os << '[';
-            for ( size_t i = 0; i < ref.item_count(); ++i )
+            for ( size_t i = 0; i < ref.items().size(); ++i )
             {
                 if ( i )
                 {
                     os << ", ";
                 }
-                os << *ref[i];
+                os << *ref->items[i];
             }
             os << ']';
         }
@@ -402,13 +402,13 @@ namespace sknd
             else if ( input.itemized() )
             {
                 os << '[';
-                for ( size_t j = 0; j < input.item_count(); ++j )
+                for ( size_t j = 0; j < input.items().size(); ++j )
                 {
                     if ( j )
                     {
                         os << ", ";
                     }
-                    os << input[j]->name;
+                    os << input->items[j]->name;
                 }
                 os << ']';
             }

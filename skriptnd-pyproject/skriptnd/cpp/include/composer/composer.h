@@ -128,13 +128,13 @@ namespace sknd
                 {
                     for ( auto& output : op.outputs )
                     {
-                        output.shape() = context.shapes.at(output);
+                        output->shape = context.shapes.at(output);
                         if ( output.packed() )
                         {
                             output->size = context.sizes.at(output);
                             if ( output.itemized() )
                             {
-                                for ( auto& item : output )
+                                for ( auto& item : output.items() )
                                 {
                                     item->shape = context.shapes.at(item);
                                 }
@@ -403,7 +403,7 @@ namespace sknd
                     size_t k = 0;
                     for ( auto& item : value.as_list() )
                     {
-                        item = ValueExpr(ShapeAccess{ TensorRef(tensor[k++]), ValueExpr((int_t)*dim) }, Typename::Int);
+                        item = ValueExpr(ShapeAccess{ TensorRef(tensor->items[k++]), ValueExpr((int_t)*dim) }, Typename::Int);
                     }
                 }
                 else
@@ -978,7 +978,7 @@ namespace sknd
                     internals.insert(output);
                     if ( output.itemized() )
                     {
-                        for ( auto& item : output )
+                        for ( auto& item : output.items() )
                         {
                             internals.insert(item);
                         }
@@ -991,7 +991,7 @@ namespace sknd
                     {
                         if ( input.itemized() )
                         {
-                            for ( auto& item : input )
+                            for ( auto& item : input.items() )
                             {
                                 if ( !internals.count(item) )
                                 {
@@ -1018,7 +1018,7 @@ namespace sknd
                 
                 if ( tensor.itemized() )
                 {
-                    for ( auto& item : tensor )
+                    for ( auto& item : tensor.items() )
                     {
                         if ( !internals.count(item) )
                         {
@@ -1246,9 +1246,10 @@ namespace sknd
                 
                 if ( tensor.itemized() && save_items )
                 {
-                    for ( size_t i = 0; i < tensor.item_count(); ++i )
+                    auto items = tensor.items();
+                    for ( size_t i = 0; i < items.size(); ++i )
                     {
-                        auto item = tensor[i];
+                        auto item = items[i];
                         if ( item != nullptr )
                         {
                             context.shapes[item] = item_shape(shape, i);
@@ -1521,7 +1522,7 @@ namespace sknd
                 auto& output = outputs[i];
                 auto is_input = std::find(inputs.begin(), inputs.end(), output) != inputs.end();
                 auto is_duplicate_output = std::find(outputs.begin(), outputs.begin() + i, output) != outputs.begin() + i;
-                if ( is_input || is_duplicate_output || output.is_constant() )
+                if ( is_input || is_duplicate_output || is_constant(output) )
                 {
                     TensorRef tensor = make_tensor_like(graph, output, {}, {});
                     Shape shape = make_shape_access(output);
@@ -1681,9 +1682,9 @@ namespace sknd
                         {
                             if ( scope )
                             {
-                                output[j]->name = scoped_name(scope, item.name);
+                                output->items[j]->name = scoped_name(scope, item.name);
                             }
-                            symbols.insert_or_assign(item.name, Symbol(TensorRef(output[j]), result_type, Symbol::Result));
+                            symbols.insert_or_assign(item.name, Symbol(TensorRef(output->items[j]), result_type, Symbol::Result));
                         }
                         
                         if ( item.shape )
@@ -1698,7 +1699,7 @@ namespace sknd
                                 return Error(item.position, "declared shape does not match result shape (%s vs %s)",
                                              str(output.shape()).c_str(), str(canonic_shape).c_str());
                             }
-                            output.shape() = canonic_shape;
+                            output->shape = canonic_shape;
                             save_shapes_to_context(context, output, item_shape, nullptr);
                             if ( !item.name.empty() )
                             {
@@ -1758,7 +1759,7 @@ namespace sknd
                                     auto size = (size_t)output.size().as_int();
                                     for ( size_t j = 0; j < size; ++j )
                                     {
-                                        output[j]->name = item_name(name, j);
+                                        output->items[j]->name = item_name(name, j);
                                     }
                                 }
                             }
@@ -1784,7 +1785,7 @@ namespace sknd
                             return Error(item.position, "declared shape does not match result shape (%s vs %s)",
                                          str(output.shape()).c_str(), str(canonic_shape).c_str());
                         }
-                        output.shape() = canonic_shape;
+                        output->shape = canonic_shape;
                         save_shapes_to_context(context, output, item_shape, item_size);
                         if ( !item.name.empty() )
                         {
@@ -1872,7 +1873,7 @@ namespace sknd
                 auto& output = outputs[i];
                 if ( output.itemized() )
                 {
-                    for ( auto& item : output )
+                    for ( auto& item : output.items() )
                     {
                         if ( input->shape != item->shape )
                         {
@@ -2137,7 +2138,7 @@ namespace sknd
                     
                     if ( output.itemized() )
                     {
-                        for ( size_t j = 0; j < output.item_count(); ++j )
+                        for ( size_t j = 0; j < output.items().size(); ++j )
                         {
                             auto declared_shape_j = item_shape(declared_shape, j);
                             auto composed_shape_j = item_shape(composed_shape, j);
@@ -3412,7 +3413,7 @@ namespace sknd
                     for ( size_t i = 0; i < size; ++i )
                     {
                         auto name = !iden.empty() ? scoped_name(scope, iden, i+1) : iden;
-                        pack->items[i] = make_tensor(graph, tensor[i]->dtype, tensor[i]->shape, name);
+                        pack->items[i] = make_tensor(graph, tensor->items[i]->dtype, tensor->items[i]->shape, name);
                     }
                 }
                 return pack;
@@ -3531,12 +3532,12 @@ namespace sknd
         {
             if ( tensor.itemized() )
             {
-                for ( size_t i = 1; i < tensor.item_count(); ++i )
+                for ( size_t i = 1; i < tensor.items().size(); ++i )
                 {
-                    if ( tensor[i]->shape.size() != tensor[0]->shape.size() )
+                    if ( tensor->items[i]->shape.size() != tensor->items[0]->shape.size() )
                     {
                         return Error(position, "tensor arguments for packed parameter '%s' must have the same rank, found %d vs %d",
-                                     param.name.c_str(), (int)tensor[0]->shape.size(), (int)tensor[i]->shape.size());
+                                     param.name.c_str(), (int)tensor->items[0]->shape.size(), (int)tensor->items[i]->shape.size());
                     }
                 }
             }
@@ -4191,7 +4192,7 @@ namespace sknd
                                  str(tensor.dtype()).c_str(), str(param_type).c_str());
                 }
                 
-                tensor.quant().emplace("op-name", ValueExpr(quant.invocation.target));
+                tensor->quant.emplace("op-name", ValueExpr(quant.invocation.target));
                 for ( auto& [key, value] : quant.invocation.attribs )
                 {
                     TRY_DECL(val, eval_optional(*value, symbols))
@@ -4199,7 +4200,7 @@ namespace sknd
                     {
                         report_error(value->position, "quantization attribute must not depend on tensor shapes");
                     }
-                    tensor.quant().emplace(key, val);
+                    tensor->quant.emplace(key, val);
                 }
             }
             return Result<void>();
@@ -4366,13 +4367,13 @@ namespace sknd
             {
                 if ( tensor.itemized() )
                 {
-                    for ( size_t i = 0; i < tensor.item_count(); ++i )
+                    for ( size_t i = 0; i < tensor.items().size(); ++i )
                     {
-                        tensor[i]->shape = item_shape(tensor.shape(), i);
+                        tensor->items[i]->shape = item_shape(tensor.shape(), i);
                     }
                 }
                 
-                replace_dynamic_shapes_with_placeholders(tensor.shape());
+                replace_dynamic_shapes_with_placeholders(tensor->shape);
                 if ( !tensor.size().is_literal() )
                 {
                     tensor->size = placeholder_for(tensor.size());

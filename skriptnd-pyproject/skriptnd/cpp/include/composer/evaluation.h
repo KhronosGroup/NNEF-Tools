@@ -960,7 +960,7 @@ namespace sknd
         {
             auto& symbol = symbols.at(iden.name);
             auto& values = symbol.as<TensorRef>();
-            return values.packed() ? values[*idx] : (Tensor*)&*values;
+            return values.packed() ? values->items[*idx] : (Tensor*)&*values;
         }
         
         template<typename T, typename = std::enable_if_t<std::is_same_v<T,TensorRef>>>
@@ -968,7 +968,7 @@ namespace sknd
         {
             auto& symbol = symbols.at(iden.name);
             auto& values = symbol.as<TensorRef>();
-            return idx && values.packed() ? TensorRef(values[*idx]) : values;
+            return idx && values.packed() ? TensorRef(values->items[*idx]) : values;
         }
         
         template<typename T = ValueExpr>
@@ -1982,7 +1982,7 @@ namespace sknd
                     {
                         return expr.packed() ? nullptr : expr;
                     }
-                    if ( access.tensor.itemized() && access.tensor.item_count() == 0 )
+                    if ( access.tensor.itemized() && access.tensor.size() == 0 )
                     {
                         return nullptr;
                     }
@@ -2822,9 +2822,29 @@ namespace sknd
             return expr.is_shape_access();
         }
         
+        static bool is_constant( const TensorRef& tensor )
+        {
+            if ( tensor.itemized() )
+            {
+                for ( auto& item : tensor.items() )
+                {
+                    if ( item->value == nullptr )
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            else if ( !tensor.packed() )
+            {
+                return tensor->value != nullptr;
+            }
+            return false;
+        }
+        
         static bool is_implicit_constant( const TensorRef& tensor )
         {
-            return tensor.is_constant() && tensor.name().front() == '.';
+            return is_constant(tensor) && tensor.name().front() == '.';
         }
         
         static bool allows_dynamic_fold( const Lexer::Operator op )
