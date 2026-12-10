@@ -60,9 +60,7 @@ namespace sknd
         {
             return [&graph,this]( const ValueExpr& value, const Typename& type ) -> TensorRef
             {
-                auto tensor = make_constant(graph, value, type);
-                save_shapes_to_context(_contexts.at(graph.name), tensor, tensor.shape(), tensor.size(), false);
-                return tensor;
+                return make_constant(graph, value, type);
             };
         }
         
@@ -71,13 +69,11 @@ namespace sknd
             return [&graph,this]( const Tensors& tensors, const Typename& dtype, const Shape& shape ) -> TensorRef
             {
                 auto size = (int_t)tensors.size();
-                auto canonic_shape = canonical(shape);
-                auto pack = make_tensor_pack(graph, dtype, size, canonical(shape), true);
+                auto pack = make_tensor_pack(graph, dtype, size, shape, true);
                 for ( size_t i = 0; i < tensors.size(); ++i )
                 {
                     pack->items[i] = tensors[i];
                 }
-                save_shapes_to_context(_contexts.at(graph.name), pack, shape, size, false);
                 return TensorRef(pack);
             };
         }
@@ -98,7 +94,6 @@ namespace sknd
             
             TRY_CALL(compose_graph(model, graph, op, dtypes, attribs))
             
-            override_output_shapes(model);
             move_packs_back(model);
             
             return model;
@@ -118,32 +113,6 @@ namespace sknd
         }
         
     private:
-        
-        void override_output_shapes( Model& model )
-        {
-            for ( auto& graph : model.graphs )
-            {
-                auto& context = _contexts.at(graph->name);
-                for ( auto& op : graph->operations )
-                {
-                    for ( auto& output : op.outputs )
-                    {
-                        output->shape = context.shapes.at(output);
-                        if ( output.packed() )
-                        {
-                            output->size = context.sizes.at(output);
-                            if ( output.itemized() )
-                            {
-                                for ( auto& item : output.items() )
-                                {
-                                    item->shape = context.shapes.at(item);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
         
         void move_packs_back( Model& model )
         {
@@ -251,7 +220,7 @@ namespace sknd
             
             insert_copy_operations(graph, graph.inputs, graph.outputs);
             
-            TRY_CALL(check_outputs(op.outputs, graph.outputs, symbols, _contexts.at(graph.name)))
+            TRY_CALL(check_outputs(op.outputs, graph.outputs, symbols, graph))
             
             if ( !op.quantizations.empty() )
             {
@@ -453,7 +422,7 @@ namespace sknd
                             remapped = SizeAccess{ value };
                         }
                     }
-                    else if ( canonical(repeats) != canonical(arg_repeats) )
+                    else if ( !equivalent(repeats, arg_repeats) )
                     {
                         return Error(expr->position, "mismatch between implied loop counts (%s vs %s)",
                                      str(repeats).c_str(), str(arg_repeats).c_str());
@@ -565,9 +534,6 @@ namespace sknd
             
             std::vector<TensorRef> outputs(then_graph->outputs.size());
             
-            auto& context = _contexts.at(graph.name);
-            auto& then_context = _contexts.at(then_graph->name);
-            
             OrderedDict<ValueExpr> reference_remap;
             
             for ( size_t i = 0; i < outputs.size(); ++i )
@@ -582,7 +548,7 @@ namespace sknd
                 
                 auto& output = outputs[i] = make_common_output(graph, output1, output2);
                 
-                auto shape = propagate_shape_through_region(output1, then_context, reference_remap);
+                auto shape = propagate_shape_through_region(*then_graph, output1->shape, reference_remap);
                 for ( size_t k = 0; k < output.shape().size(); ++k )
                 {
                     if ( output1.shape()[k] != output2.shape()[k] )
@@ -594,10 +560,11 @@ namespace sknd
                 ValueExpr size = nullptr;
                 if ( output.packed() )
                 {
-                    size = output1.size() != output2.size() ? output.size() : propagate_size_through_region(output1, then_context, reference_remap);
+                    size = output1.size() != output2.size() ? output.size() : propagate_size_through_region(*then_graph, output1->size, reference_remap);
                 }
                 
-                save_shapes_to_context(context, output, simplified(shape), simplified(size));
+                output->shape = simplified(shape);
+                output->size = simplified(size);
             }
             
             Dict<ValueExpr> attribs;
@@ -641,7 +608,6 @@ namespace sknd
                      Model& model, Graph& graph, const std::optional<std::string>& scope )
         {
             Dict<Symbol> symbols = context_symbols;
-            auto& context = _contexts.at(graph.name);
             
             std::vector<TensorRef> inputs, outputs;
             
@@ -673,13 +639,11 @@ namespace sknd
                             return Error(expr->position, "initializer must be 0-dimensional if shape is explicitly specified");
                         }
                         TRY_DECL(shape, eval_shape(*iden.shape, symbols))
-                        var = make_tensor(graph, tensor.dtype(), canonical(shape), "");
-                        save_shapes_to_context(context, var, simplified(shape), nullptr);
+                        var = make_tensor(graph, tensor.dtype(), simplified(shape));
                     }
                     else
                     {
-                        var = make_tensor(graph, tensor.dtype(), tensor.shape(), {}, {});
-                        save_shapes_to_context(context, var, make_shape_access(tensor), nullptr);
+                        var = make_tensor(graph, tensor.dtype(), make_shape_access(tensor));
                     }
                     
                     symbols.insert_or_assign(iden.name, Symbol(var, var.dtype(), Symbol::Carried));
@@ -692,8 +656,7 @@ namespace sknd
                     auto tensor = inputs[internals.size()];
                     if ( tensor != nullptr )
                     {
-                        auto var = TensorRef(make_tensor(graph, tensor.dtype(), tensor.shape(), {}, {}));
-                        save_shapes_to_context(context, var, make_shape_access(tensor), nullptr);
+                        auto var = TensorRef(make_tensor(graph, tensor.dtype(), make_shape_access(tensor)));
                         symbols.insert_or_assign(iden, Symbol(var, tensor.dtype(), Symbol::Scan));
                         internals.push_back(var);
                     }
@@ -752,7 +715,6 @@ namespace sknd
                     }
                 }
                 
-                auto& body_context = _contexts.at(body_graph->name);
                 OrderedDict<ValueExpr> reference_remap;
                 
                 outputs.resize(body_graph->outputs.size());
@@ -760,36 +722,36 @@ namespace sknd
                 {
                     outputs[i] = make_tensor_like(graph, body_graph->outputs[i]);
                     
-                    if ( internals[i]->shape != outputs[i].shape() )
+                    if ( !equivalent(internals[i]->shape, outputs[i].shape()) )
                     {
                         return Error(loop.position,
                                      "shape %s of loop body output %d does not match shape %s of loop carried dependency %d",
                                      str(outputs[i].shape()).c_str(), (int)i+1, str(internals[i]->shape).c_str(), (int)i+1);
                     }
                     
-                    auto shape = propagate_shape_through_region(body_graph->outputs[i], body_context, reference_remap);
-                    resolve_access_to_tensors(shape, internals, context);
-                    save_shapes_to_context(context, outputs[i], simplified(shape), nullptr);
+                    auto shape = propagate_shape_through_region(*body_graph, body_graph->outputs[i]->shape, reference_remap);
+                    resolve_access_to_tensors(shape, internals);
+                    outputs[i]->shape = simplified(shape);
                 }
                 
                 if ( repeats != nullptr )
                 {
                     auto size = repeats;
-                    auto canonic_size = canonical(size);
                     if ( loop.condition || count_is_tensor )
                     {
-                        size = canonic_size = ValueExpr::placeholder(next_placeholder_name(), canonic_size);
+                        size = ValueExpr::placeholder(next_placeholder_name(), size);
                     }
                     
                     for ( size_t i = loop.carries.size(); i < outputs.size(); ++i )
                     {
                         auto& output = *body_graph->outputs[i];
                         
-                        outputs[i] = make_tensor_pack(graph, output.dtype, canonic_size, output.shape);
+                        outputs[i] = make_tensor_pack(graph, output.dtype, size, output.shape);
                         
-                        auto shape = propagate_shape_through_region(body_graph->outputs[i], body_context, reference_remap);
-                        resolve_access_to_tensors(shape, internals, context);
-                        save_shapes_to_context(context, outputs[i], simplified(shape), simplified(size));
+                        auto shape = propagate_shape_through_region(*body_graph, body_graph->outputs[i]->shape, reference_remap);
+                        resolve_access_to_tensors(shape, internals);
+                        outputs[i]->shape = simplified(shape);
+                        outputs[i]->size = simplified(size);
                     }
                 }
                 
@@ -865,7 +827,6 @@ namespace sknd
                     }
                 }
                 
-                auto& context = _contexts.at(graph.name);
                 for ( size_t i = 0; i < repeats.as_int(); ++i )
                 {
                     std::vector<TensorRef> internals;
@@ -923,14 +884,6 @@ namespace sknd
                     for ( size_t k = loop.carries.size(); k < item_outputs.size(); ++k )
                     {
                         outputs[k]->items[i] = &*item_outputs[k];
-                    }
-                    if ( i == repeats.as_int() - 1 )
-                    {
-                        for ( size_t k = loop.carries.size(); k < item_outputs.size(); ++k )
-                        {
-                            auto& output = *item_outputs[k];
-                            save_shapes_to_context(context, outputs[k], context.shapes.at(&output), repeats);
-                        }
                     }
                 }
             }
@@ -1051,47 +1004,37 @@ namespace sknd
             return std::make_tuple(std::vector(inputs.begin(), inputs.end()), std::move(outputs));
         }
         
-        Shape propagate_shape_through_region( const TensorRef& output, const GraphContext& context, OrderedDict<ValueExpr>& reference_remap )
+        Shape propagate_shape_through_region( const Graph& graph, const Shape& shape, OrderedDict<ValueExpr>& reference_remap )
         {
-            Shape shape = context.shapes.at(output);
-            for ( size_t i = 0; i < output.shape().size(); ++i )
+            Shape propagated(shape.size());
+            for ( size_t i = 0; i < shape.size(); ++i )
             {
-                auto count = reference_remap.size();
-                trace_accesses_within_graph(shape[i], context, reference_remap);
-                if ( has_placeholders(simplified(resolved(shape[i], ResolveReference))) )
-                {
-                    shape[i] = new_placeholder_expr(nullptr);
-                    reference_remap.erase(std::prev(reference_remap.end(), reference_remap.size() - count), reference_remap.end());
-                }
+                propagated[i] = propagate_size_through_region(graph, shape[i], reference_remap);
             }
-            return shape;
+            return propagated;
         }
         
-        ValueExpr propagate_size_through_region( const TensorRef& output, const GraphContext& context, OrderedDict<ValueExpr>& reference_remap )
+        ValueExpr propagate_size_through_region( const Graph& graph, const ValueExpr& size, OrderedDict<ValueExpr>& reference_remap )
         {
-            ValueExpr size = nullptr;
-            if ( output.packed() )
+            ValueExpr expr = size;
+            auto count = reference_remap.size();
+            trace_accesses_within_graph(graph, expr, reference_remap);
+            if ( has_placeholders(simplified(resolved(expr, ResolveReference))) )
             {
-                auto count = reference_remap.size();
-                size = context.sizes.at(output);
-                trace_accesses_within_graph(size, context, reference_remap);
-                if ( has_placeholders(simplified(resolved(size, ResolveReference))) )
-                {
-                    size = new_placeholder_expr(nullptr);
-                    reference_remap.erase(std::prev(reference_remap.end(), reference_remap.size() - count), reference_remap.end());
-                }
+                expr = new_placeholder_expr(nullptr);
+                reference_remap.erase(std::prev(reference_remap.end(), reference_remap.size() - count), reference_remap.end());
             }
-            return size;
+            return expr;
         }
         
-        void resolve_access_to_tensors( ValueExpr& expr, const std::vector<TensorRef>& tensors, const GraphContext& context )
+        void resolve_access_to_tensors( ValueExpr& expr, const std::vector<TensorRef>& tensors )
         {
             if ( expr.is_shape_access() )
             {
                 auto& access = expr.as_shape_access();
                 if ( std::find(tensors.begin(), tensors.end(), access.tensor) != tensors.end() )
                 {
-                    expr = context.shapes.at(access.tensor)[access.dim.as_int()];
+                    expr = access.tensor->shape[access.dim.as_int()];
                 }
             }
             else if ( expr.is_size_access() )
@@ -1099,16 +1042,16 @@ namespace sknd
                 auto& access = expr.as_size_access();
                 if ( std::find(tensors.begin(), tensors.end(), access.pack) != tensors.end() )
                 {
-                    expr = context.sizes.at(access.pack);
+                    expr = access.pack->size;
                 }
             }
         }
         
-        void resolve_access_to_tensors( Shape& shape, const std::vector<TensorRef>& tensors, const GraphContext& context )
+        void resolve_access_to_tensors( Shape& shape, const std::vector<TensorRef>& tensors )
         {
             for ( auto& item : shape )
             {
-                resolve_access_to_tensors(item, tensors, context);
+                resolve_access_to_tensors(item, tensors);
             }
         }
         
@@ -1168,8 +1111,17 @@ namespace sknd
             return any_of(expr, []( const ValueExpr& x ){ return x.is_placeholder(); });
         }
         
-        void trace_accesses_within_graph( ValueExpr& expr, const GraphContext& context, 
-                                         OrderedDict<ValueExpr>& reference_remap )
+        bool contains( const Graph& graph, const TensorRef& target )
+        {
+            return _contexts.at(graph.name).tensors.count(target);
+        }
+        
+        static bool contains( const std::vector<TensorRef>& tensors, const TensorRef& target )
+        {
+            return std::find(tensors.begin(), tensors.end(), target) != tensors.end();
+        }
+        
+        void trace_accesses_within_graph( const Graph& graph, ValueExpr& expr, OrderedDict<ValueExpr>& reference_remap )
         {
             postorder_traverse(expr, [&]( ValueExpr& x )
             {
@@ -1180,27 +1132,25 @@ namespace sknd
                         auto& access = x.as_shape_access();
                         assert(access.dim.is_literal());
                         
-                        auto it = context.shapes.find(access.tensor);
-                        if ( it != context.shapes.end() )
+                        if ( contains(graph, access.tensor) && !contains(graph.inputs, access.tensor) )
                         {
                             bool packed = x.packed();
-                            x = it->second[access.dim.as_int()];
+                            x = access.tensor->shape[access.dim.as_int()];
                             if ( packed && !x.packed() )
                             {
                                 x = ValueExpr::uniform(x, access.tensor.size());
                             }
-                            trace_accesses_within_graph(x, context, reference_remap);
+                            trace_accesses_within_graph(graph, x, reference_remap);
                         }
                         break;
                     }
                     case ValueExpr::SizeAccess:
                     {
                         auto& access = x.as_size_access();
-                        auto it = context.sizes.find(access.pack);
-                        if ( it != context.sizes.end() )
+                        if ( contains(graph, access.pack) && !contains(graph.inputs, access.pack) )
                         {
-                            x = it->second;
-                            trace_accesses_within_graph(x, context, reference_remap);
+                            x = access.pack->size;
+                            trace_accesses_within_graph(graph, x, reference_remap);
                         }
                         break;
                     }
@@ -1211,7 +1161,7 @@ namespace sknd
                         if ( remapped == nullptr )  // just got inserted
                         {
                             auto expr = *reference.target;
-                            trace_accesses_within_graph(expr, context, reference_remap);
+                            trace_accesses_within_graph(graph, expr, reference_remap);
                             remapped = as_reference(expr);
                         }
                         x = remapped;
@@ -1232,29 +1182,6 @@ namespace sknd
                 if ( std::find(items.begin(), items.end(), item) == items.end() )
                 {
                     items.push_back(item);
-                }
-            }
-        }
-        
-        void save_shapes_to_context( GraphContext& context, const TensorRef& tensor, const Shape& shape, const ValueExpr& size,
-                                    bool save_items = true )
-        {
-            context.shapes[tensor] = shape;
-            if ( tensor.packed() )
-            {
-                context.sizes[tensor] = size;
-                
-                if ( tensor.itemized() && save_items )
-                {
-                    auto items = tensor.items();
-                    for ( size_t i = 0; i < items.size(); ++i )
-                    {
-                        auto item = items[i];
-                        if ( item != nullptr )
-                        {
-                            context.shapes[item] = item_shape(shape, i);
-                        }
-                    }
                 }
             }
         }
@@ -1466,7 +1393,7 @@ namespace sknd
                     subgraph->outputs = list_tensors(op.outputs, locals);
                     subgraph->asserts = graph.operations.back().asserts;
                     
-                    TRY_CALL(check_outputs(op.outputs, subgraph->outputs, locals, _contexts.at(subgraph->name)))
+                    TRY_CALL(check_outputs(op.outputs, subgraph->outputs, locals, *subgraph))
                 }
             }
             else
@@ -1491,7 +1418,6 @@ namespace sknd
                                                       std::move(contractions), {}, std::move(asserts), std::move(subexprs), intrinsic });
             }
             
-            auto& context = _contexts.at(graph.name);
             for ( size_t i = 0; i < outputs.size(); ++i )
             {
                 auto& param = op.outputs[i];
@@ -1508,7 +1434,8 @@ namespace sknd
                     simplify(size);
                 }
                 
-                save_shapes_to_context(context, outputs[i], shape, size);
+                outputs[i]->shape = shape;
+                outputs[i]->size = size;
             }
             
             return std::make_tuple(std::move(inputs), std::move(outputs));
@@ -1516,7 +1443,6 @@ namespace sknd
         
         void insert_copy_operations( Graph& graph, const std::vector<TensorRef>& inputs, std::vector<TensorRef>& outputs )
         {
-            auto& context = _contexts.at(graph.name);
             for ( size_t i = 0; i < outputs.size(); ++i )
             {
                 auto& output = outputs[i];
@@ -1525,10 +1451,9 @@ namespace sknd
                 if ( is_input || is_duplicate_output || is_constant(output) )
                 {
                     TensorRef tensor = make_tensor_like(graph, output, {}, {});
-                    Shape shape = make_shape_access(output);
-                    ValueExpr size = output.packed() ? make_size_access_expr(output.size(), output) : nullptr;
+                    tensor->shape = make_shape_access(output);
+                    tensor->size = output.packed() ? make_size_access_expr(output.size(), output) : nullptr;
                     graph.operations.push_back(Operation{ "=", {}, {}, { output }, { tensor }, {}, {}, {}, {}, {}, true });
-                    save_shapes_to_context(context, tensor, shape, size);
                     outputs[i] = tensor;
                 }
             }
@@ -1648,7 +1573,6 @@ namespace sknd
                                             Graph& graph, Dict<Symbol>& symbols, const std::optional<std::string>& scope,
                                             const Position& position )
         {
-            auto& context = _contexts.at(graph.name);
             for ( size_t i = 0; i < results.size(); ++i )
             {
                 auto& result = results[i];
@@ -1693,14 +1617,12 @@ namespace sknd
                             TRY_CALL(deduce_repeats(item, output, symbols))
                             TRY_CALL(deduce_shape(item, output, length, item.position, symbols))
                             TRY_DECL(item_shape, eval_shape(*item.shape, symbols))
-                            auto canonic_shape = canonical(item_shape);
-                            if ( output.shape() != canonic_shape )
+                            if ( !equivalent(output.shape(), item_shape) )
                             {
                                 return Error(item.position, "declared shape does not match result shape (%s vs %s)",
-                                             str(output.shape()).c_str(), str(canonic_shape).c_str());
+                                             str(output.shape()).c_str(), str(item_shape).c_str());
                             }
-                            output->shape = canonic_shape;
-                            save_shapes_to_context(context, output, item_shape, nullptr);
+                            output->shape = item_shape;
                             if ( !item.name.empty() )
                             {
                                 add_shape_symbols(item.name, item_shape, output_size, symbols);
@@ -1731,13 +1653,12 @@ namespace sknd
                     if ( item.type.packed && item.repeats.value )
                     {
                         TRY_MOVE(item_size, eval(*item.repeats.value, symbols))
-                        auto canonic_size = canonical(item_size);
-                        if ( canonic_size != output.size() )
+                        if ( !equivalent(output.size(), item_size) )
                         {
                             return Error(item.position, "mismatch between declared and computed pack length (%s vs %s)",
-                                         str(canonic_size).c_str(), str(output.size()).c_str());
+                                         str(item_size).c_str(), str(output.size()).c_str());
                         }
-                        output->size = canonic_size;
+                        output->size = item_size;
                     }
                     
                     bool is_empty_pack = output.packed() && output.dtype() == Typename::Type;
@@ -1779,14 +1700,13 @@ namespace sknd
                             TRY_CALL(deduce_shape(item, output, output.size(), item.position, symbols))
                         }
                         TRY_DECL(item_shape, eval_shape(*item.shape, symbols))
-                        auto canonic_shape = canonical(item_shape);
-                        if ( output.shape() != canonic_shape )
+                        if ( !equivalent(output.shape(), item_shape) )
                         {
                             return Error(item.position, "declared shape does not match result shape (%s vs %s)",
-                                         str(output.shape()).c_str(), str(canonic_shape).c_str());
+                                         str(output.shape()).c_str(), str(item_shape).c_str());
                         }
-                        output->shape = canonic_shape;
-                        save_shapes_to_context(context, output, item_shape, item_size);
+                        output->shape = item_shape;
+                        output->size = item_size;
                         if ( !item.name.empty() )
                         {
                             add_shape_symbols(item.name, item_shape, output_size, symbols);
@@ -1850,12 +1770,14 @@ namespace sknd
             Shape shape(shape1.size());
             for ( size_t i = 0; i < shape.size(); ++i )
             {
-                shape[i] = shape1[i] == shape2[i] ? shape1[i] : new_placeholder_expr(max(shape1[i], shape2[i]));
+                const ValueExpr bound = shape1[i].is_literal() && shape2[i].is_literal() ? max(shape1[i], shape2[i]) : ValueExpr();
+                shape[i] = shape1[i] == shape2[i] ? shape1[i] : new_placeholder_expr(bound);
             }
             
             if ( output1.packed() )
             {
-                const ValueExpr size = output1.size() == output2.size() ? output1.size() : new_placeholder_expr(max(output1.size(), output2.size()));
+                const ValueExpr bound = output1.size().is_literal() && output2.size().is_literal() ? max(output1.size(), output2.size()) : ValueExpr();
+                const ValueExpr size = output1.size() == output2.size() ? output1.size() : new_placeholder_expr(bound);
                 return make_tensor_pack(graph, dtype, size, shape);
             }
             else
@@ -2075,8 +1997,8 @@ namespace sknd
             return outputs;
         }
         
-        Result<void> check_outputs( const std::vector<Param>& params, const std::vector<TensorRef>& outputs,
-                                   const Dict<Symbol>& symbols, GraphContext& context )
+        Result<void> check_outputs( const std::vector<Param>& params, std::vector<TensorRef>& outputs,
+                                   const Dict<Symbol>& symbols, const Graph& graph )
         {
             OrderedDict<ValueExpr> reference_remap;
             
@@ -2085,30 +2007,24 @@ namespace sknd
                 auto& param = params[i];
                 auto& output = outputs[i];
                 
-                auto composed_shape = propagate_shape_through_region(output, context, reference_remap);
-                auto composed_size = propagate_size_through_region(output, context, reference_remap);
+                auto composed_shape = propagate_shape_through_region(graph, output->shape, reference_remap);
+                auto composed_size = propagate_size_through_region(graph, output->size, reference_remap);
                 TRY_DECL(declared_shape, eval_shape(*param.shape, symbols))
                 
                 resolve(composed_shape, ResolveReference);
                 resolve(composed_size, ResolveReference);
                 resolve(declared_shape, ResolveReference);
                 
-                auto& output_shape = context.shapes[output];
                 for ( size_t i = 0; i < declared_shape.size(); ++i )
                 {
                     if ( declared_shape[i] != nullptr )
                     {
-                        output_shape[i] = simplified(declared_shape[i]);
+                        output->shape[i] = simplified(declared_shape[i]);
                     }
                 }
                 
-                resolve<false>(composed_shape, ResolveShapeAccess | ResolveSizeAccess);
                 simplify(composed_shape);
-                
-                resolve<false>(composed_size, ResolveShapeAccess | ResolveSizeAccess);
                 simplify(composed_size);
-                
-                resolve<false>(declared_shape, ResolveShapeAccess | ResolveSizeAccess);
                 simplify(declared_shape);
                 
                 if ( param.type.packed )
@@ -2120,11 +2036,9 @@ namespace sknd
                         
                         if ( declared_size != nullptr )
                         {
-                            auto& output_size = context.sizes[output];
-                            output_size = simplified(declared_size);
+                            output->size = simplified(declared_size);
                         }
                         
-                        resolve<false>(declared_size, ResolveShapeAccess | ResolveSizeAccess);
                         simplify(declared_size);
                         
                         TRY_CALL(check_shape_repeats(*param.shape, symbols, declared_size))
@@ -2159,7 +2073,7 @@ namespace sknd
             return Result<void>();
         }
         
-        bool compare_shapes( const Shape& declared_shape, const Shape& composed_shape )
+        static bool compare_shapes( const Shape& declared_shape, const Shape& composed_shape )
         {
             if ( declared_shape.size() != composed_shape.size() )
             {
@@ -2175,7 +2089,7 @@ namespace sknd
             return true;
         }
         
-        bool compare_shapes( const ValueExpr& declared_shape, const ValueExpr& composed_shape )
+        static bool compare_shapes( const ValueExpr& declared_shape, const ValueExpr& composed_shape )
         {
             if ( declared_shape.is_placeholder() )
             {
@@ -2194,10 +2108,33 @@ namespace sknd
             {
                 return composed_shape.as_uniform().value == declared_shape;
             }
-            return resolved<false>(composed_shape) == resolved<false>(declared_shape);
+            return composed_shape == declared_shape || accessed_placeholder(composed_shape) == accessed_placeholder(declared_shape);
         }
         
-        bool has_reference( const ValueExpr& shape )
+        static std::optional<std::string> accessed_placeholder( const ValueExpr& expr )
+        {
+            if ( expr.is_size_access() )
+            {
+                auto& access = expr.as_size_access();
+                auto& size = access.pack->size;
+                if ( size.is_placeholder() )
+                {
+                    return size.as_placeholder().id;
+                }
+            }
+            else if ( expr.is_shape_access() )
+            {
+                auto& access = expr.as_shape_access();
+                auto& shape = access.tensor->shape[access.dim.as_int()];
+                if ( shape.is_placeholder() )
+                {
+                    return shape.as_placeholder().id;
+                }
+            }
+            return std::nullopt;
+        }
+        
+        static bool has_reference( const ValueExpr& shape )
         {
             return any_of(shape, []( const ValueExpr& x ){ return x.is_reference(); });
         }
@@ -2622,7 +2559,7 @@ namespace sknd
                 auto symbol = value == nullptr ? NullSymbol : Symbol(as_reference(value), type, Symbol::Using);
                 symbols.emplace(iden.name, symbol);
             }
-            if ( declared_rank != nullptr && canonical(declared_rank) != canonical(value.size()) )
+            if ( declared_rank != nullptr && !equivalent(declared_rank, value.size()) )
             {
                 return Error(usage.position, "expression rank (%s) does not match declared rank (%s)",
                              str(value.size()).c_str(), str(declared_rank).c_str());
@@ -3170,7 +3107,7 @@ namespace sknd
                     if ( bounded.arg.is_identifier() )
                     {
                         auto bound = find_bound(bounded.arg.as_identifier().name, bounds);
-                        if ( bound && canonical(*bound) == access.tensor.shape()[i] )
+                        if ( bound && equivalent(*bound, access.tensor.shape()[i]) )
                         {
                             index = bounded.arg.detach();
                         }
@@ -3345,19 +3282,17 @@ namespace sknd
                 TRY_CALL(check_shape_repeats(*param.shape, symbols, size))
                 
                 TRY_DECL(shape, eval_shape(*param.shape, symbols))
-                auto canonic_shape = canonical(shape);
-                auto canonic_size = canonical(size);
                 auto name = scoped_name(scope, param.name);
                 TRY_DECL(value, param.default_value ? eval(*param.default_value, symbols) : ValueExpr(nullptr))
                 bool itemized = variable || value.packed();
-                auto pack = make_tensor_pack(graph, type, canonic_size, canonic_shape, itemized, name);
+                auto pack = make_tensor_pack(graph, type, size, shape, itemized, name);
                 
                 if ( itemized )
                 {
                     for ( size_t i = 0; i < size.as_int(); ++i )
                     {
                         auto shape_i = item_shape(shape, i);
-                        auto canonic_shape_i = item_shape(canonic_shape, i);
+                        auto canonic_shape_i = item_shape(shape, i);
                         auto name = scoped_name(scope, param.name, i+1);
                         pack->items[i] = make_tensor(graph, type, canonic_shape_i, name, value.packed() ? value[i] : value, variable);
                     }
@@ -3367,10 +3302,9 @@ namespace sknd
             else
             {
                 TRY_DECL(shape, eval_shape(*param.shape, symbols))
-                auto canonic_shape = canonical(shape);
                 TRY_DECL(value, param.default_value ? eval_default_value(*param.default_value, param.default_bounds, shape, symbols) : ValueExpr(nullptr))
                 auto name = scoped_name(scope, param.name);
-                return TensorRef(make_tensor(graph, type, canonic_shape, name, value, variable));
+                return TensorRef(make_tensor(graph, type, shape, name, value, variable));
             }
         }
         
@@ -3379,6 +3313,7 @@ namespace sknd
         {
             auto _name = !name.empty() ? name : next_tensor_name();
             auto tensor = std::make_unique<Tensor>(Tensor{ _name, dtype, shape, {}, {}, {}, {}, value, variable });
+            _contexts.at(graph.name).tensors.insert(tensor.get());
             graph.tensors.push_back(std::move(tensor));
             return graph.tensors.back().get();
         }
@@ -3392,6 +3327,7 @@ namespace sknd
             {
                 pack->items = std::make_unique<TensorRef[]>(size.as_int());
             }
+            _contexts.at(graph.name).tensors.insert(pack.get());
             graph.tensors.push_back(std::move(pack));
             return graph.tensors.back().get();
         }
@@ -3467,16 +3403,6 @@ namespace sknd
                 for ( size_t i = 0; i < size; ++i )
                 {
                     pack.items[i] = make_tensor(graph, pack.dtype, item_shape(pack.shape, i), item_name(pack.name, i));
-                }
-                
-                auto& context = _contexts.at(graph.name);
-                auto it = context.shapes.find(&pack);
-                if ( it != context.shapes.end() )
-                {
-                    for ( size_t i = 0; i < size; ++i )
-                    {
-                        context.shapes[pack.items[i]] = item_shape(it->second, i);
-                    }
                 }
             }
         }
@@ -3904,7 +3830,7 @@ namespace sknd
                         }
                         else if ( is_literal(value) && symbol_value != value )
                         {
-                            if ( canonical(symbol_value) != value )
+                            if ( !equivalent(symbol_value, value) )
                             {
                                 return Error(position, "ambiguous deduction of shape component '%s' (%s vs %s)",
                                              iden.c_str(), std::to_string(symbol_value).c_str(), std::to_string(value).c_str());
@@ -4439,8 +4365,7 @@ namespace sknd
         struct GraphContext
         {
             Dict<TensorRef> consts;
-            std::unordered_map<TensorRef,Shape> shapes;
-            std::unordered_map<TensorRef,ValueExpr> sizes;
+            std::unordered_set<TensorRef> tensors;
         };
         
         template<typename T>

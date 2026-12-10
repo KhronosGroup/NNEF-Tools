@@ -1372,7 +1372,7 @@ namespace sknd
                 TRY_DECL(left, eval_item(*expr.left, symbols, idx, cache))
                 TRY_DECL(right, eval_item(*expr.right, symbols, idx, cache))
                 
-                return ValueExpr(canonical(left) == canonical(right));
+                return ValueExpr(equivalent(left, right));
             }
         }
         

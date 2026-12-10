@@ -292,17 +292,14 @@ static PyObject* buildPyTensorRef( const sknd::TensorRef& ref, const BuildContex
     {
         return buildPyNone();
     }
-    else
+    auto it = context.tensors.find(ref.get());
+    if ( it == context.tensors.end() )
     {
-        auto it = context.tensors.find(ref.get());
-        if ( it == context.tensors.end() )
-        {
-            throw std::runtime_error("Could not map tensor '" + ref.name() + "' from C++ to Python");
-        }
-        PyObject* tensor = it->second;
-        Py_INCREF(tensor);
-        return tensor;
+        throw std::runtime_error("Could not map tensor '" + ref.name() + "' from C++ to Python");
     }
+    PyObject* tensor = it->second;
+    Py_INCREF(tensor);
+    return tensor;
 }
 
 static PyObject* buildPyValueExpr( const sknd::ValueExpr& expr, const BuildContext& context )

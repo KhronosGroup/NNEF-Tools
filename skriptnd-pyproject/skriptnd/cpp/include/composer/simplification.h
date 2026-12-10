@@ -45,6 +45,7 @@ namespace sknd
         static const unsigned ResolveSizeAccess = 0x01;
         static const unsigned ResolveShapeAccess = 0x02;
         static const unsigned ResolveReference = 0x04;
+        static const unsigned ResolveAccess = ResolveSizeAccess | ResolveShapeAccess;
         static const unsigned ResolveAll = ResolveSizeAccess | ResolveShapeAccess | ResolveReference;
         
     public:
