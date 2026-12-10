@@ -72,7 +72,7 @@ namespace sknd
         
     private:
         
-        typedef VariantData<nullptr_t,int_t,real_t,bool_t,str_t,
+        typedef VariantData<std::nullptr_t,int_t,real_t,bool_t,str_t,
                             PlaceholderExpr,IdentifierExpr,ReferenceExpr,
                             SizeAccessExpr,ShapeAccessExpr,TensorAccessExpr,
                             UnaryExpr,BinaryExpr,SelectExpr,FoldExpr,ListExpr,
@@ -158,7 +158,7 @@ namespace sknd
     public:
         
         ValueExpr( std::nullptr_t = nullptr )
-        : _kind(Null), _dtype(Typename::Type), _index((index_type)variant_data::index_of<nullptr_t>()), _packed(false)
+        : _kind(Null), _dtype(Typename::Type), _index((index_type)variant_data::index_of<std::nullptr_t>()), _packed(false)
         {
         }
         

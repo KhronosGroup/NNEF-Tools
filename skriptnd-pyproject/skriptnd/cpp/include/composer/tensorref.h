@@ -115,7 +115,7 @@ namespace sknd
                 return _tensor != other._tensor;
             }
             
-            bool operator==( const nullptr_t& ) const
+            bool operator==( const std::nullptr_t& ) const
             {
                 return _tensor == nullptr;
             }
