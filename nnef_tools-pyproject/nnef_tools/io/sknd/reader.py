@@ -93,7 +93,7 @@ class Reader(object):
     def __call__(self, filename, attribs=None, init_data=True):
         sknd_model = sknd.read_model(filename, attribs=attribs, init_data=init_data)
         if sknd_model is None:
-            raise IOError('could not read model')
+            raise IOError('error(s) while parsing model')
         if self._inline:
             sknd.inline_compounds(sknd_model, filter=self._inline)
         if self._atomic:

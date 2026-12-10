@@ -145,21 +145,30 @@ def get_custom_shapes(module_names):
     return shapes
 
 
-def get_reader(args):
+def main(args):
+    model = None
     if args.format == 'nnef':
         from .io.nnef import Reader
         custom_shapes = get_custom_shapes(args.custom_shapes) if args.custom_shapes is not None else None
-        return Reader(infer_shapes=True, custom_shapes=custom_shapes)
+        reader = Reader(infer_shapes=True, custom_shapes=custom_shapes)
+        try:
+            model = reader(args.model)
+        except IOError as e:
+            print("Failed to read model: " + str(e))
+            return -1
     elif args.format == 'sknd':
         from .io.sknd import Reader
-        return Reader()
-    else:
-        return None
-
-
-def main(args):
-    reader = get_reader(args)
-    model = reader(args.model)
+        reader = Reader()
+        try:
+            attribs = eval(args.input_shapes) if args.input_shapes else None
+        except Exception as e:
+            print("Error evaluating 'input-shapes' argument: " + str(e))
+            return -1
+        try:
+            model = reader(args.model, attribs=attribs)
+        except IOError as e:
+            print("Failed to read model: " + str(e))
+            return -1
 
     if any(_is_dynamic(s) for graph in model.graphs for tensor in graph.tensors for s in tensor.shape):
         print("Model contains dynamic shapes therefore GMACs cannot be calculated")
@@ -204,6 +213,8 @@ if __name__ == '__main__':
                         help='Whether to include reduction operations in the calculation')
     parser.add_argument('--custom-shapes', type=str, nargs='+',
                         help='Module(s) containing custom shape inference code (when converting to NNEF)')
+    parser.add_argument('--input-shapes', type=str,
+                        help='Dictionary of dynamic input-shapes to be fixed to static values')
     args = parser.parse_args()
 
     if args.format == 'nnef2':
