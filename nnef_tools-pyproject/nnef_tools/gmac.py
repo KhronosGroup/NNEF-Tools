@@ -14,14 +14,21 @@
 
 import argparse
 from functools import reduce
-from .io.nnef import Reader
+from collections.abc import Sequence
 
 
 def _volume(shape):
     return reduce(lambda x, y: x * y, shape, 1)
 
 
-def _count_macs(op, include_pooling, include_upsampling, include_normalization, include_reduction):
+def _is_dynamic(size):
+    if isinstance(size, Sequence):
+        return any(not isinstance(item, int) for item in size)
+    else:
+        return not isinstance(size, int)
+
+
+def _count_macs_nnef(op, args):
     if len(op.inputs) == 0 or len(op.outputs) == 0:
         return 0
     
@@ -45,31 +52,83 @@ def _count_macs(op, include_pooling, include_upsampling, include_normalization, 
     elif op.type == 'matmul':
         filter_shape = op.inputs[1].shape
         return output_volume * (filter_shape[-1] if op.attribs['transposeB'] else filter_shape[-2])
-    elif op.type in ['max_pool', 'avg_pool', 'rms_pool', 'max_pool_with_index', 'box', 'debox'] and include_pooling:
-        volume = input_volume if op.type == 'debox' else output_volume
-        kernel_size = op.attribs['size']
-        return volume * _volume(kernel_size)
-    elif op.type == 'multilinear_upsample' and include_upsampling:
-        factor = op.attribs['factor']
-        method = op.attribs['method']
-        if method == 'symmetric':
-            kernel_size = [2 * f for f in factor]
-        elif method == 'asymmetric':
-            kernel_size = [2 * f - 1 for f in factor]
-        else:
-            kernel_size = factor
-        return input_volume * _volume(kernel_size)
-    elif op.type in ['local_response_normalization', 'local_mean_normalization',
-                     'local_variance_normalization', 'local_contrast_normalization'] and include_normalization:
-        kernel_size = op.attribs['size']
-        return output_volume * _volume(kernel_size)
-    elif op.type in ['l1_normalization', 'l2_normalization', 'batch_normalization'] and include_normalization:
-        return output_volume
-    elif op.type in ['sum_reduce', 'max_reduce', 'min_reduce',
-                     'mean_reduce', 'all_reduce', 'any_reduce'] and include_reduction:
-        return input_volume
-    else:
+    elif args.include_pooling:
+        if op.type in ['max_pool', 'avg_pool', 'rms_pool', 'max_pool_with_index', 'box', 'debox']:
+            volume = input_volume if op.type == 'debox' else output_volume
+            kernel_size = op.attribs['size']
+            return volume * _volume(kernel_size)
+    elif args.include_upsampling:
+        if op.type == 'multilinear_upsample':
+            factor = op.attribs['factor']
+            method = op.attribs['method']
+            if method == 'symmetric':
+                kernel_size = [2 * f - f % 2 for f in factor]
+            elif method == 'asymmetric':
+                kernel_size = [2 * f - 1 for f in factor]
+            else:
+                kernel_size = factor
+            return input_volume * _volume(kernel_size)
+    elif args.include_normalization:
+        if op.type in ['local_response_normalization', 'local_mean_normalization',
+                       'local_variance_normalization', 'local_contrast_normalization']:
+            kernel_size = op.attribs['size']
+            return output_volume * _volume(kernel_size)
+        elif op.type in ['l1_normalization', 'l2_normalization', 'batch_normalization']:
+            return output_volume
+    elif args.include_reduction:
+        if op.type in ['sum_reduce', 'max_reduce', 'min_reduce',
+                       'mean_reduce', 'all_reduce', 'any_reduce']:
+            return input_volume
+
+    return 0
+
+
+def _count_macs_sknd(op, args):
+    if len(op.inputs) == 0 or len(op.outputs) == 0:
         return 0
+
+    input_shape = op.inputs[0].shape
+    output_shape = op.outputs[0].shape
+
+    if op.type == 'nn.conv':
+        filter_shape = op.inputs[1].shape
+        return _volume(output_shape) * _volume(filter_shape[1:])
+    elif op.type == 'nn.deconv':
+        filter_shape = op.inputs[1].shape
+        return _volume(input_shape) * _volume(filter_shape[1:])
+    elif op.type == 'nn.linear':
+        filter_shape = op.inputs[1].shape
+        return _volume(output_shape) * filter_shape[-1]
+    elif op.type == 'linalg.matmul':
+        filter_shape = op.inputs[1].shape
+        return _volume(output_shape) * (filter_shape[-1] if op.attribs['transB'] else filter_shape[-2])
+    elif args.include_pooling:
+        if op.type in ['nn.max_pool', 'nn.sum_pool', 'nn.avg_pool', 'nn.rms_pool', 'nn.lp_pool']:
+            kernel_size = op.attribs['size']
+            return _volume(input_shape) * _volume(kernel_size)
+    elif args.include_upsampling:
+        if op.type == 'image.linear_upsample':
+            factor = op.attribs['factor']
+            symmetric = op.attribs['symmetric']
+            kernel_size = [2 * f - f % 2 for f in factor] if symmetric else [2 * f - 1 for f in factor]
+            return _volume(input_shape) * _volume(kernel_size)
+    elif args.include_resizing:
+        if op.type in ['image.resize', 'image.rescale'] and op.attribs['mode'] == 'LINEAR':
+            factor = op.attribs['factor']
+            dims = len(factor)
+            return _volume(input_shape) * (2 ** dims)
+    elif args.include_normalization:
+        if op.type in ['nn.local_response_norm']:
+            kernel_size = op.attribs['size']
+            return _volume(output_shape) * _volume(kernel_size)
+        elif op.type in ['nn.l1_norm', 'nn.l2_norm', 'nn.batch_norm', 'nn.mean_variance_norm']:
+            return _volume(output_shape)
+    elif args.include_reduction:
+        if op.type in ['math.sum_reduce', 'math.max_reduce', 'math.min_reduce',
+                       'math.mean_reduce', 'math.all_reduce', 'math.any_reduce']:
+            return _volume(output_shape)
+
+    return 0
 
 
 def get_custom_shapes(module_names):
@@ -86,19 +145,39 @@ def get_custom_shapes(module_names):
     return shapes
 
 
+def get_reader(args):
+    if args.format == 'nnef':
+        from .io.nnef import Reader
+        custom_shapes = get_custom_shapes(args.custom_shapes) if args.custom_shapes is not None else None
+        return Reader(infer_shapes=True, custom_shapes=custom_shapes)
+    elif args.format == 'sknd':
+        from .io.sknd import Reader
+        return Reader()
+    else:
+        return None
+
+
 def main(args):
-    custom_shapes = get_custom_shapes(args.custom_shapes) if args.custom_shapes is not None else None
-    reader = Reader(infer_shapes=True, custom_shapes=custom_shapes)
-    graph = reader(args.model)
+    reader = get_reader(args)
+    model = reader(args.model)
+
+    if any(_is_dynamic(s) for graph in model.graphs for tensor in graph.tensors for s in tensor.shape):
+        print("Model contains dynamic shapes therefore GMACs cannot be calculated")
+        return -1
 
     macs = 0
-    for op in graph.operations:
-        macs += _count_macs(op, args.include_pooling, args.include_upsampling,
-                            args.include_normalization, args.include_reduction)
+    for graph in model.graphs:
+        for op in graph.operations:
+            if args.format == 'nnef':
+                macs += _count_macs_nnef(op, args)
+            elif args.format == 'sknd':
+                macs += _count_macs_sknd(op, args)
 
     volume = 0
-    for tensor in graph.tensors:
-        volume += _volume(tensor.shape)
+    for graph in model.graphs:
+        for tensor in graph.tensors:
+            if tensor.size is None:
+                volume += _volume(tensor.shape)
 
     gmacs = macs / 1000 / 1000 / 1000
     mbytes = volume * 4 / 1000 / 1000
@@ -111,14 +190,23 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('model', type=str,
                         help='The model to visualize')
+    parser.add_argument('--format', type=str, required=True, choices=['nnef', 'nnef2', 'sknd'],
+                        help='The format of the model')
     parser.add_argument('--include-pooling', action='store_true',
                         help='Whether to include pooling operations in the calculation')
     parser.add_argument('--include-upsampling', action='store_true',
                         help='Whether to include (linear) upsampling operations in the calculation')
+    parser.add_argument('--include-resizing', action='store_true',
+                        help='Whether to include (linear) resizing operations in the calculation')
     parser.add_argument('--include-normalization', action='store_true',
                         help='Whether to include normalization operations in the calculation')
     parser.add_argument('--include-reduction', action='store_true',
                         help='Whether to include reduction operations in the calculation')
     parser.add_argument('--custom-shapes', type=str, nargs='+',
                         help='Module(s) containing custom shape inference code (when converting to NNEF)')
-    exit(main(parser.parse_args()))
+    args = parser.parse_args()
+
+    if args.format == 'nnef2':
+        args.format = 'sknd'
+
+    exit(main(args))
