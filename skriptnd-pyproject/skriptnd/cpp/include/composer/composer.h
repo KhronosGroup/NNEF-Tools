@@ -155,6 +155,13 @@ namespace sknd
                 if ( it != attribs.end() )
                 {
                     auto type = resolve_type(param, symbols);
+                    if ( it->second.dtype() != type || param.type.packed != it->second.packed() )
+                    {
+                        auto suppliedType = make_type(it->second.dtype(), false, false, it->second.packed(), false);
+                        auto declaredType = make_type(type, false, false, param.type.packed, false);
+                        return Error(param.position, "type of supplied value for attribute '%s' does not match declared type ('%s' vs '%s')",
+                                     param.name.c_str(), str(suppliedType).c_str(), str(declaredType).c_str());
+                    }
                     symbols.emplace(param.name, Symbol(it->second, type, Symbol::Attrib));
                 }
                 else if ( param.default_value )
@@ -170,6 +177,7 @@ namespace sknd
             }
             
             TRY_CALL(add_placeholder_symbols(op.inputs, symbols))
+            TRY_CALL(bind_placeholder_symbols(symbols, attribs, op.position))
             
             const std::string scope = graph.name + ".";
             
@@ -234,6 +242,33 @@ namespace sknd
             _contexts[name] = GraphContext();
             model.graphs.push_back(std::make_unique<Graph>(Graph{ parent, name }));
             return *model.graphs.back();
+        }
+        
+        Result<void> bind_placeholder_symbols( Dict<Symbol>& symbols, const Dict<ValueExpr>& attribs, const Position& position )
+        {
+            for ( auto& [name, symbol] : symbols )
+            {
+                if ( symbol.is<ValueExpr>() )
+                {
+                    auto& value = symbol.as<ValueExpr>();
+                    if ( value.is_placeholder() )
+                    {
+                        auto it = attribs.find(name);
+                        if ( it != attribs.end() )
+                        {
+                            if ( it->second.dtype() != Typename::Int || it->second.packed() != value.packed() )
+                            {
+                                auto suppliedType = make_type(it->second.dtype(), false, false, it->second.packed(), false);
+                                auto declaredType = make_type(Typename::Int, false, false, value.packed(), false);
+                                return Error(position, "type of supplied value for shape '%s' does not match declared type ('%s' vs '%s')",
+                                             name.c_str(), str(suppliedType).c_str(), str(declaredType).c_str());
+                            }
+                            value = it->second;
+                        }
+                    }
+                }
+            }
+            return {};
         }
         
         Result<void> add_placeholder_symbols( const std::vector<Param>& params, Dict<Symbol>& symbols, bool rename = false )

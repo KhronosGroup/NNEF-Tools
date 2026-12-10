@@ -534,6 +534,10 @@ static sknd::ValueExpr valueFromPyObject( PyObject* obj )
         auto dtype = items.front().dtype();
         return sknd::ValueExpr::list(std::move(items), dtype);
     }
+    else if ( PyBool_Check(obj) )
+    {
+        return sknd::ValueExpr((sknd::bool_t)(obj == Py_True));
+    }
     else if ( PY_INTEGER_CHECK(obj) )
     {
         return sknd::ValueExpr((sknd::int_t)PY_INTEGER_AS_LONG(obj));
@@ -541,10 +545,6 @@ static sknd::ValueExpr valueFromPyObject( PyObject* obj )
     else if ( PyFloat_Check(obj) )
     {
         return sknd::ValueExpr((sknd::real_t)PyFloat_AsDouble(obj));
-    }
-    else if ( PyBool_Check(obj) )
-    {
-        return sknd::ValueExpr((sknd::bool_t)(obj == Py_True));
     }
     else if ( PY_STRING_CHECK(obj) )
     {

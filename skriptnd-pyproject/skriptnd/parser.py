@@ -19,7 +19,7 @@ _StdlibPath = __file__[:-9] + "stdlib/"
 
 
 def _default_error_callback(position, message, stack, warning):
-    print("{} in module '{}' [{}:{}]: {}".format("⚠️Warning" if warning else "🛑Error",
+    print("{} in module '{}' [{}:{}]: {}".format("Warning" if warning else "Error",
                                                  position.module, position.line, position.column, message))
     for op, pos in reversed(stack):
         print("\t...while calling operator {} in module '{}' [{}:{}]".format(op, pos.module, pos.line, pos.column))
