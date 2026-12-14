@@ -287,11 +287,20 @@ def main(args):
     if args.input_shapes is not None:
         input_shapes = eval(args.input_shapes)
         if not isinstance(input_shapes, dict) or not all(isinstance(name, str) and isinstance(shape, tuple)
-                                                        for name, shape in six.iteritems(input_shapes)):
-            print("'input-shapes' must be a dict of strings to tuples")
+                                                         for name, shape in six.iteritems(input_shapes)):
+            print("'input-shapes' must be a dictionary of strings to tuples")
             return -1
 
         reader_kwargs['input_shapes'] = input_shapes
+
+    if args.attribs:
+        attribs = eval(args.attribs)
+        if not isinstance(attribs, dict) or not all(isinstance(name, str) and isinstance(value, (int, float, bool, str))
+                                                    for name, value in six.iteritems(attribs)):
+            print("'attribs' must be a dictionary of strings to int/float/bool/str values")
+            return -1
+
+        reader_kwargs['attribs'] = attribs
 
     try:
         model = reader(args.input_model, **reader_kwargs)
@@ -347,7 +356,7 @@ def main(args):
             max_input_shapes = eval(args.max_input_shapes)
             if not isinstance(max_input_shapes, dict) or not all(isinstance(name, str) and isinstance(shape, tuple)
                                                                  for name, shape in six.iteritems(max_input_shapes)):
-                print("'max-input-shapes' must be a dict of strings to tuples")
+                print("'max-input-shapes' must be a dictionary of strings to tuples")
                 return -1
 
             converter_kwargs['max_input_shapes'] = max_input_shapes
@@ -429,6 +438,8 @@ if __name__ == '__main__':
                         help='The (dict of) shape(s) to use for input(s).')
     parser.add_argument('--max-input-shapes', type=str, default=None,
                         help='The (dict of) shape upper bound(s) to use for input(s).')
+    parser.add_argument('--attribs', type=str, default=None,
+                        help='The dict of attributes to use for instantiating the model.')
     parser.add_argument('--io-transpose', type=str, nargs='*', default=None,
                         help='The inputs/outputs to transpose')
     parser.add_argument('--fold-constants', action='store_true',
